@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState, type CSSProperties } from "react";
 import { Responsive, WidthProvider, type Layouts } from "react-grid-layout";
 import {
   AlertTriangle,
@@ -13,11 +13,14 @@ import { ApiError, createApiClientFromBridge, type MT5DashApiClient } from "./ap
 import { BySymbolWidget, EquityCurveWidget } from "./components/ChartsWidgets";
 import { KpiCard } from "./components/KpiCard";
 import { LivePositionsWidget } from "./components/LivePositionsWidget";
+import { ThemeStudioDrawer } from "./components/ThemeStudioDrawer";
 import { TopBar } from "./components/TopBar";
 import { TradeInspectorDrawer } from "./components/TradeInspectorDrawer";
 import { TradesHistoryWidget } from "./components/TradesHistoryWidget";
 import { formatCurrency, formatPercent } from "./format";
 import { loadSavedLayouts, resetSavedLayouts, saveLayouts } from "./layout";
+import { getPresetStyle } from "./theme/backgrounds";
+import { useTheme } from "./theme/ThemeProvider";
 import type {
   AccountInfo,
   Position,
@@ -36,6 +39,8 @@ const INITIAL_FILTERS: TradeFilters = {
 };
 
 export function App() {
+  const { theme, customWallpaperUrl } = useTheme();
+
   const [api, setApi] = useState<MT5DashApiClient | null>(null);
   const [bootError, setBootError] = useState<string | null>(null);
 
@@ -50,6 +55,7 @@ export function App() {
   const [syncMessage, setSyncMessage] = useState<string | null>(null);
 
   const [editMode, setEditMode] = useState(false);
+  const [studioOpen, setStudioOpen] = useState(false);
   const [layouts, setLayouts] = useState<Layouts>(() => loadSavedLayouts());
   const [selectedPositionId, setSelectedPositionId] = useState<number | null>(null);
 
@@ -198,29 +204,27 @@ export function App() {
     [trades]
   );
 
+  const backgroundStyle = useMemo<CSSProperties>(() => {
+    const baseStyle: CSSProperties =
+      theme.backgroundPreset === "custom" && customWallpaperUrl
+        ? {
+            backgroundColor: "#060911",
+            backgroundImage: `url("${customWallpaperUrl}")`,
+            backgroundSize: "cover",
+            backgroundPosition: "center",
+            backgroundRepeat: "no-repeat",
+          }
+        : getPresetStyle(theme.backgroundPreset);
+
+    return {
+      ...baseStyle,
+      filter: theme.bgBlur > 0 ? `blur(${theme.bgBlur}px)` : undefined,
+      transform: theme.bgBlur > 0 ? "scale(1.05)" : undefined,
+    };
+  }, [theme.backgroundPreset, theme.bgBlur, customWallpaperUrl]);
+
   const currency = account?.currency ?? "USD";
-
-  if (bootError) {
-    return (
-      <div className="flex h-full items-center justify-center p-6">
-        <div className="max-w-md rounded-xl border border-loss/50 bg-terminal-panel p-6 text-center">
-          <AlertTriangle className="mx-auto h-8 w-8 text-loss" />
-          <h1 className="mt-3 text-base font-bold text-terminal-text">
-            Backend local indisponible
-          </h1>
-          <p className="mt-2 text-xs text-terminal-muted">{bootError}</p>
-        </div>
-      </div>
-    );
-  }
-
-  if (!api) {
-    return (
-      <div className="flex h-full items-center justify-center text-sm text-terminal-muted">
-        Connexion au backend local sécurisé...
-      </div>
-    );
-  }
+  const v = theme.visibleWidgets;
 
   const profitFactorDisplay =
     stats === null
@@ -243,166 +247,231 @@ export function App() {
       : "R:R prévu moy. : —";
 
   return (
-    <div className="flex min-h-full flex-col bg-terminal-bg text-terminal-text">
-      <TopBar
-        mt5Connected={mt5Connected}
-        account={account}
-        availableSymbols={availableSymbols}
-        filters={filters}
-        onFiltersChange={setFilters}
-        syncing={syncing}
-        syncMessage={syncMessage}
-        onSync={() => void handleSync()}
-        editMode={editMode}
-        onToggleEditMode={() => setEditMode((prev) => !prev)}
-        onResetLayout={handleResetLayout}
-      />
+    <div className="relative min-h-full text-terminal-text">
+      {/* Couche d'arrière-plan 100 % locale (preset CSS/SVG ou image userData) */}
+      <div className="pointer-events-none fixed inset-0 z-0 overflow-hidden">
+        <div
+          className="h-full w-full transition-[filter,transform] duration-300"
+          style={backgroundStyle}
+        />
+        <div
+          className="absolute inset-0 transition-colors duration-200"
+          style={{ backgroundColor: "var(--bg-overlay)" }}
+        />
+      </div>
 
-      <main className="flex-1 p-3">
-        <ResponsiveGridLayout
-          className="layout"
-          layouts={layouts}
-          breakpoints={{ lg: 1200, md: 900, sm: 600 }}
-          cols={{ lg: 12, md: 10, sm: 6 }}
-          rowHeight={48}
-          margin={[12, 12]}
-          isDraggable={editMode}
-          isResizable={editMode}
-          draggableHandle=".widget-drag-handle"
-          onLayoutChange={handleLayoutChange}
-        >
-          <div key="kpi-net-pnl">
-            <KpiCard
-              label="Net PnL"
-              value={formatCurrency(stats?.net_pnl ?? 0, currency, true)}
-              subtext={`${stats?.total_trades ?? 0} trade(s) clôturé(s)`}
-              tone={(stats?.net_pnl ?? 0) >= 0 ? "profit" : "loss"}
-              icon={<TrendingUp className="h-4 w-4" />}
-              editMode={editMode}
-            />
+      {/* Contenu principal au-dessus du fond */}
+      <div className="relative z-10 flex min-h-screen flex-col">
+        {bootError ? (
+          <div className="flex flex-1 items-center justify-center p-6">
+            <div className="glass-card max-w-md p-6 text-center">
+              <AlertTriangle className="mx-auto h-8 w-8 text-loss" />
+              <h1 className="mt-3 text-base font-bold text-terminal-text">
+                Backend local indisponible
+              </h1>
+              <p className="mt-2 text-xs text-terminal-muted">{bootError}</p>
+            </div>
           </div>
-
-          <div key="kpi-win-rate">
-            <KpiCard
-              label="Win Rate"
-              value={formatPercent(stats?.win_rate ?? 0)}
-              subtext={`Best: ${formatCurrency(stats?.best_trade ?? 0, currency, true)}`}
-              tone={(stats?.win_rate ?? 0) >= 50 ? "profit" : "neutral"}
-              icon={<Target className="h-4 w-4" />}
-              editMode={editMode}
-            />
+        ) : !api ? (
+          <div className="flex flex-1 items-center justify-center text-sm text-terminal-muted">
+            Connexion au backend local sécurisé...
           </div>
-
-          <div key="kpi-profit-factor">
-            <KpiCard
-              label="Profit Factor"
-              value={profitFactorDisplay}
-              subtext={`Brut +${(stats?.gross_profit ?? 0).toFixed(0)} / ${(stats?.gross_loss ?? 0).toFixed(0)}`}
-              tone={
-                stats?.profit_factor === null || (stats?.profit_factor ?? 0) >= 1.5
-                  ? "profit"
-                  : (stats?.profit_factor ?? 0) >= 1
-                    ? "accent"
-                    : "loss"
-              }
-              icon={<Scale className="h-4 w-4" />}
-              editMode={editMode}
-            />
-          </div>
-
-          <div key="kpi-r-multiple">
-            <KpiCard
-              label="R-Multiple moy. / Total R"
-              value={rMultipleValue}
-              subtext={plannedRrSubtext}
-              tone={
-                stats?.avg_realized_r === null || stats?.avg_realized_r === undefined
-                  ? "neutral"
-                  : stats.total_r >= 0
-                    ? "profit"
-                    : "loss"
-              }
-              icon={<Gauge className="h-4 w-4" />}
-              editMode={editMode}
-            />
-          </div>
-
-          <div key="kpi-expectancy">
-            <KpiCard
-              label="Expectancy"
-              value={formatCurrency(stats?.expectancy ?? 0, currency, true)}
-              subtext="Espérance moyenne / trade"
-              tone={(stats?.expectancy ?? 0) >= 0 ? "profit" : "loss"}
-              icon={<BarChart3 className="h-4 w-4" />}
-              editMode={editMode}
-            />
-          </div>
-
-          <div key="kpi-max-dd">
-            <KpiCard
-              label="Max Drawdown"
-              value={formatCurrency(-(stats?.max_drawdown ?? 0), currency)}
-              subtext={`${formatPercent(stats?.max_drawdown_pct ?? 0)} du pic`}
-              tone={(stats?.max_drawdown ?? 0) > 0 ? "loss" : "neutral"}
-              icon={<TrendingDown className="h-4 w-4" />}
-              editMode={editMode}
-            />
-          </div>
-
-          <div key="kpi-avg-win-loss">
-            <KpiCard
-              label="Gain / Perte moy."
-              value={`+${(stats?.avg_win ?? 0).toFixed(2)} / ${(stats?.avg_loss ?? 0).toFixed(2)}`}
-              subtext={`Pire trade: ${formatCurrency(stats?.worst_trade ?? 0, currency, true)}`}
-              tone="accent"
-              editMode={editMode}
-            />
-          </div>
-
-          <div key="chart-equity">
-            <EquityCurveWidget
-              points={stats?.equity_curve ?? []}
-              currency={currency}
-              editMode={editMode}
-            />
-          </div>
-
-          <div key="chart-by-symbol">
-            <BySymbolWidget
-              bySymbol={stats?.by_symbol ?? {}}
-              currency={currency}
-              editMode={editMode}
-            />
-          </div>
-
-          <div key="live-positions">
-            <LivePositionsWidget
-              positions={positions}
+        ) : (
+          <>
+            <TopBar
               mt5Connected={mt5Connected}
-              currency={currency}
+              account={account}
+              availableSymbols={availableSymbols}
+              filters={filters}
+              onFiltersChange={setFilters}
+              syncing={syncing}
+              syncMessage={syncMessage}
+              onSync={() => void handleSync()}
               editMode={editMode}
+              onToggleEditMode={() => setEditMode((prev) => !prev)}
+              onResetLayout={handleResetLayout}
+              onOpenStudio={() => setStudioOpen(true)}
             />
-          </div>
 
-          <div key="trades-history">
-            <TradesHistoryWidget
-              trades={trades}
+            <main className="flex-1 p-3">
+              <ResponsiveGridLayout
+                className="layout"
+                layouts={layouts}
+                breakpoints={{ lg: 1200, md: 900, sm: 600 }}
+                cols={{ lg: 12, md: 10, sm: 6 }}
+                rowHeight={48}
+                margin={[12, 12]}
+                isDraggable={editMode}
+                isResizable={editMode}
+                draggableHandle=".widget-drag-handle"
+                onLayoutChange={handleLayoutChange}
+              >
+                {v["kpi-net-pnl"] && (
+                  <div key="kpi-net-pnl">
+                    <KpiCard
+                      label="Net PnL"
+                      value={formatCurrency(stats?.net_pnl ?? 0, currency, true)}
+                      subtext={`${stats?.total_trades ?? 0} trade(s) clôturé(s)`}
+                      tone={(stats?.net_pnl ?? 0) >= 0 ? "profit" : "loss"}
+                      icon={<TrendingUp className="h-4 w-4" />}
+                      editMode={editMode}
+                    />
+                  </div>
+                )}
+
+                {v["kpi-win-rate"] && (
+                  <div key="kpi-win-rate">
+                    <KpiCard
+                      label="Win Rate"
+                      value={formatPercent(stats?.win_rate ?? 0)}
+                      subtext={`Best: ${formatCurrency(stats?.best_trade ?? 0, currency, true)}`}
+                      tone={(stats?.win_rate ?? 0) >= 50 ? "profit" : "neutral"}
+                      icon={<Target className="h-4 w-4" />}
+                      editMode={editMode}
+                    />
+                  </div>
+                )}
+
+                {v["kpi-profit-factor"] && (
+                  <div key="kpi-profit-factor">
+                    <KpiCard
+                      label="Profit Factor"
+                      value={profitFactorDisplay}
+                      subtext={`Brut +${(stats?.gross_profit ?? 0).toFixed(0)} / ${(stats?.gross_loss ?? 0).toFixed(0)}`}
+                      tone={
+                        stats?.profit_factor === null ||
+                        (stats?.profit_factor ?? 0) >= 1.5
+                          ? "profit"
+                          : (stats?.profit_factor ?? 0) >= 1
+                            ? "accent"
+                            : "loss"
+                      }
+                      icon={<Scale className="h-4 w-4" />}
+                      editMode={editMode}
+                    />
+                  </div>
+                )}
+
+                {v["kpi-r-multiple"] && (
+                  <div key="kpi-r-multiple">
+                    <KpiCard
+                      label="R-Multiple moy. / Total R"
+                      value={rMultipleValue}
+                      subtext={plannedRrSubtext}
+                      tone={
+                        stats?.avg_realized_r === null ||
+                        stats?.avg_realized_r === undefined
+                          ? "neutral"
+                          : stats.total_r >= 0
+                            ? "profit"
+                            : "loss"
+                      }
+                      icon={<Gauge className="h-4 w-4" />}
+                      editMode={editMode}
+                    />
+                  </div>
+                )}
+
+                {v["kpi-expectancy"] && (
+                  <div key="kpi-expectancy">
+                    <KpiCard
+                      label="Expectancy"
+                      value={formatCurrency(stats?.expectancy ?? 0, currency, true)}
+                      subtext="Espérance moyenne / trade"
+                      tone={(stats?.expectancy ?? 0) >= 0 ? "profit" : "loss"}
+                      icon={<BarChart3 className="h-4 w-4" />}
+                      editMode={editMode}
+                    />
+                  </div>
+                )}
+
+                {v["kpi-max-dd"] && (
+                  <div key="kpi-max-dd">
+                    <KpiCard
+                      label="Max Drawdown"
+                      value={formatCurrency(-(stats?.max_drawdown ?? 0), currency)}
+                      subtext={`${formatPercent(stats?.max_drawdown_pct ?? 0)} du pic`}
+                      tone={(stats?.max_drawdown ?? 0) > 0 ? "loss" : "neutral"}
+                      icon={<TrendingDown className="h-4 w-4" />}
+                      editMode={editMode}
+                    />
+                  </div>
+                )}
+
+                {v["kpi-avg-win-loss"] && (
+                  <div key="kpi-avg-win-loss">
+                    <KpiCard
+                      label="Gain / Perte moy."
+                      value={`+${(stats?.avg_win ?? 0).toFixed(2)} / ${(stats?.avg_loss ?? 0).toFixed(2)}`}
+                      subtext={`Pire trade: ${formatCurrency(stats?.worst_trade ?? 0, currency, true)}`}
+                      tone="accent"
+                      icon={<Scale className="h-4 w-4" />}
+                      editMode={editMode}
+                    />
+                  </div>
+                )}
+
+                {v["chart-equity"] && (
+                  <div key="chart-equity">
+                    <EquityCurveWidget
+                      points={stats?.equity_curve ?? []}
+                      currency={currency}
+                      editMode={editMode}
+                    />
+                  </div>
+                )}
+
+                {v["chart-by-symbol"] && (
+                  <div key="chart-by-symbol">
+                    <BySymbolWidget
+                      bySymbol={stats?.by_symbol ?? {}}
+                      currency={currency}
+                      editMode={editMode}
+                    />
+                  </div>
+                )}
+
+                {v["live-positions"] && (
+                  <div key="live-positions">
+                    <LivePositionsWidget
+                      positions={positions}
+                      mt5Connected={mt5Connected}
+                      currency={currency}
+                      editMode={editMode}
+                    />
+                  </div>
+                )}
+
+                {v["trades-history"] && (
+                  <div key="trades-history">
+                    <TradesHistoryWidget
+                      trades={trades}
+                      currency={currency}
+                      selectedPositionId={selectedPositionId}
+                      onSelectTrade={(posId) => setSelectedPositionId(posId)}
+                      editMode={editMode}
+                    />
+                  </div>
+                )}
+              </ResponsiveGridLayout>
+            </main>
+
+            <TradeInspectorDrawer
+              api={api}
+              positionId={selectedPositionId}
               currency={currency}
-              selectedPositionId={selectedPositionId}
-              onSelectTrade={(posId) => setSelectedPositionId(posId)}
-              editMode={editMode}
+              onClose={() => setSelectedPositionId(null)}
+              onTradeUpdated={handleTradeUpdated}
             />
-          </div>
-        </ResponsiveGridLayout>
-      </main>
 
-      <TradeInspectorDrawer
-        api={api}
-        positionId={selectedPositionId}
-        currency={currency}
-        onClose={() => setSelectedPositionId(null)}
-        onTradeUpdated={handleTradeUpdated}
-      />
+            <ThemeStudioDrawer
+              open={studioOpen}
+              onClose={() => setStudioOpen(false)}
+              onResetLayout={handleResetLayout}
+            />
+          </>
+        )}
+      </div>
     </div>
   );
 }

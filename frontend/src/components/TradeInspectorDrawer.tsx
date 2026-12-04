@@ -375,9 +375,9 @@ export function TradeInspectorDrawer({
 
   return (
     <>
-      <div className="fixed inset-y-0 right-0 z-30 flex w-full max-w-xl flex-col border-l border-terminal-border bg-terminal-panel shadow-2xl">
+      <div className="glass-drawer fixed inset-y-0 right-0 z-30 flex w-full max-w-xl flex-col">
         {/* En-tête */}
-        <div className="flex items-center justify-between border-b border-terminal-border px-5 py-3.5">
+        <div className="flex items-center justify-between border-b border-white/10 px-5 py-3.5">
           <div>
             <div className="flex items-center gap-2">
               <h2 className="text-base font-bold text-terminal-text">
@@ -427,7 +427,7 @@ export function TradeInspectorDrawer({
           {trade && (
             <>
               {/* Résumé chiffré */}
-              <div className="grid grid-cols-2 gap-2.5 rounded-xl border border-terminal-border bg-terminal-bg p-3.5 text-xs">
+              <div className="glass-pill grid grid-cols-2 gap-2.5 rounded-xl p-3.5 text-xs tabular-nums">
                 <div>
                   <span className="block text-[10px] uppercase text-terminal-muted">
                     Net PnL
@@ -474,7 +474,7 @@ export function TradeInspectorDrawer({
               </div>
 
               {/* Gestion du risque (R:R) */}
-              <section className="space-y-3 rounded-xl border border-terminal-border bg-terminal-bg p-3.5">
+              <section className="glass-pill space-y-3 rounded-xl p-3.5 tabular-nums">
                 <div className="flex items-center justify-between">
                   <h3 className="text-xs font-semibold uppercase tracking-wider text-terminal-muted">
                     Gestion du risque (R:R)

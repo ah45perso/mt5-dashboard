@@ -3,9 +3,8 @@ import {
   Lock,
   RefreshCw,
   RotateCcw,
+  Sparkles,
   Unlock,
-  Wifi,
-  WifiOff,
 } from "lucide-react";
 import { formatCurrency } from "../format";
 import type { AccountInfo, TradeFilters } from "../types";
@@ -24,6 +23,7 @@ interface TopBarProps {
   editMode: boolean;
   onToggleEditMode: () => void;
   onResetLayout: () => void;
+  onOpenStudio: () => void;
 }
 
 export function TopBar({
@@ -38,171 +38,192 @@ export function TopBar({
   editMode,
   onToggleEditMode,
   onResetLayout,
+  onOpenStudio,
 }: TopBarProps) {
   const currency = account?.currency ?? "USD";
   const mergedSymbols = Array.from(new Set([...PRESET_SYMBOLS, ...availableSymbols]));
 
   return (
-    <header className="sticky top-0 z-20 border-b border-terminal-border bg-terminal-panel/95 px-4 py-2.5 backdrop-blur">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        {/* Identité + Statut MT5 + Infos Compte */}
-        <div className="flex flex-wrap items-center gap-3">
-          <div className="flex items-center gap-2">
-            <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-accent/15 font-mono text-sm font-bold text-accent">
-              M5
-            </div>
-            <div>
-              <div className="text-sm font-bold tracking-tight text-terminal-text">
-                MT5Dash
-              </div>
-              <div className="flex items-center gap-1.5 text-[11px]">
-                {mt5Connected ? (
-                  <>
-                    <Wifi className="h-3 w-3 text-profit" />
-                    <span className="text-profit">MT5 connecté</span>
-                  </>
-                ) : (
-                  <>
-                    <WifiOff className="h-3 w-3 text-loss" />
-                    <span className="text-loss">MT5 déconnecté</span>
-                  </>
-                )}
-              </div>
-            </div>
-          </div>
-
-          <div className="hidden h-7 w-px bg-terminal-border md:block" />
-
-          {account ? (
-            <div className="flex flex-wrap items-center gap-4 text-xs">
-              <div>
-                <span className="block text-[10px] uppercase text-terminal-muted">
-                  Solde
-                </span>
-                <span className="font-mono font-semibold text-terminal-text">
-                  {formatCurrency(account.balance, currency)}
-                </span>
+    <div className="sticky top-0 z-20 px-3 pt-3">
+      <header className="glass-bar px-4 py-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          {/* Identité + Statut MT5 pulsant + Pilules Compte */}
+          <div className="flex flex-wrap items-center gap-3">
+            <div className="flex items-center gap-2.5">
+              <div
+                className="flex h-9 w-9 items-center justify-center rounded-xl font-mono text-sm font-bold text-slate-950 shadow-lg"
+                style={{
+                  background:
+                    "linear-gradient(135deg, var(--accent-primary), rgba(var(--accent-rgb), 0.65))",
+                  boxShadow: "0 6px 20px -6px rgba(var(--accent-rgb), 0.65)",
+                }}
+              >
+                M5
               </div>
               <div>
-                <span className="block text-[10px] uppercase text-terminal-muted">
-                  Équité
-                </span>
-                <span
-                  className={`font-mono font-semibold ${
-                    account.equity >= account.balance ? "text-profit" : "text-loss"
-                  }`}
-                >
-                  {formatCurrency(account.equity, currency)}
-                </span>
-              </div>
-              <div>
-                <span className="block text-[10px] uppercase text-terminal-muted">
-                  Marge libre
-                </span>
-                <span className="font-mono font-semibold text-terminal-text">
-                  {formatCurrency(account.margin_free, currency)}
-                </span>
+                <div className="text-sm font-bold tracking-tight text-terminal-text">
+                  MT5Dash
+                </div>
+                <div className="flex items-center gap-1.5 text-[11px]">
+                  <span className="relative flex h-2 w-2">
+                    {mt5Connected && (
+                      <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-profit opacity-75" />
+                    )}
+                    <span
+                      className={`relative inline-flex h-2 w-2 rounded-full ${
+                        mt5Connected ? "bg-profit" : "bg-loss"
+                      }`}
+                    />
+                  </span>
+                  <span className={mt5Connected ? "text-profit" : "text-loss"}>
+                    {mt5Connected ? "MT5 connecté" : "MT5 déconnecté"}
+                  </span>
+                </div>
               </div>
             </div>
-          ) : (
-            <span className="text-xs text-terminal-muted">
-              Lecture seule — ouvrez MetaTrader 5 pour lire le compte en direct
-            </span>
-          )}
-        </div>
 
-        {/* Filtres + Actions */}
-        <div className="flex flex-wrap items-center gap-2">
-          <select
-            aria-label="Sélecteur de symbole"
-            value={filters.symbol}
-            onChange={(e) =>
-              onFiltersChange({ ...filters, symbol: e.target.value })
-            }
-            className="h-8 rounded-lg border border-terminal-border bg-terminal-bg px-2.5 text-xs text-terminal-text focus:border-accent focus:outline-none"
-          >
-            <option value="ALL">Tous les actifs</option>
-            {mergedSymbols.map((sym) => (
-              <option key={sym} value={sym}>
-                {sym}
-              </option>
-            ))}
-          </select>
-
-          <div className="flex items-center gap-1.5 rounded-lg border border-terminal-border bg-terminal-bg px-2 py-1 text-xs">
-            <Calendar className="h-3.5 w-3.5 text-terminal-muted" />
-            <input
-              type="date"
-              aria-label="Date de début"
-              value={filters.fromDate}
-              onChange={(e) =>
-                onFiltersChange({ ...filters, fromDate: e.target.value })
-              }
-              className="bg-transparent text-xs text-terminal-text focus:outline-none"
-            />
-            <span className="text-terminal-muted">→</span>
-            <input
-              type="date"
-              aria-label="Date de fin"
-              value={filters.toDate}
-              onChange={(e) =>
-                onFiltersChange({ ...filters, toDate: e.target.value })
-              }
-              className="bg-transparent text-xs text-terminal-text focus:outline-none"
-            />
-          </div>
-
-          <button
-            type="button"
-            onClick={onSync}
-            disabled={syncing}
-            className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-accent px-3 text-xs font-semibold text-slate-950 transition hover:bg-sky-300 disabled:cursor-not-allowed disabled:opacity-60"
-          >
-            <RefreshCw className={`h-3.5 w-3.5 ${syncing ? "animate-spin" : ""}`} />
-            {syncing ? "Synchronisation..." : "Synchroniser MT5"}
-          </button>
-
-          <button
-            type="button"
-            onClick={onToggleEditMode}
-            className={`inline-flex h-8 items-center gap-1.5 rounded-lg border px-3 text-xs font-medium transition ${
-              editMode
-                ? "border-accent bg-accent/15 text-accent"
-                : "border-terminal-border bg-terminal-elevated text-terminal-text hover:border-terminal-muted"
-            }`}
-          >
-            {editMode ? (
-              <>
-                <Unlock className="h-3.5 w-3.5" />
-                Verrouiller
-              </>
+            {account ? (
+              <div className="flex flex-wrap items-center gap-2 text-xs">
+                <div className="glass-pill rounded-xl px-3 py-1">
+                  <span className="block text-[9px] font-semibold uppercase tracking-wider text-terminal-muted">
+                    Solde
+                  </span>
+                  <span className="font-mono tabular-nums font-semibold text-terminal-text">
+                    {formatCurrency(account.balance, currency)}
+                  </span>
+                </div>
+                <div className="glass-pill rounded-xl px-3 py-1">
+                  <span className="block text-[9px] font-semibold uppercase tracking-wider text-terminal-muted">
+                    Équité
+                  </span>
+                  <span
+                    className={`font-mono tabular-nums font-semibold ${
+                      account.equity >= account.balance ? "text-profit" : "text-loss"
+                    }`}
+                  >
+                    {formatCurrency(account.equity, currency)}
+                  </span>
+                </div>
+                <div className="glass-pill hidden rounded-xl px-3 py-1 xl:block">
+                  <span className="block text-[9px] font-semibold uppercase tracking-wider text-terminal-muted">
+                    Marge libre
+                  </span>
+                  <span className="font-mono tabular-nums font-semibold text-terminal-text">
+                    {formatCurrency(account.margin_free, currency)}
+                  </span>
+                </div>
+              </div>
             ) : (
-              <>
-                <Lock className="h-3.5 w-3.5" />
-                Éditer la disposition
-              </>
+              <span className="glass-pill rounded-full px-3 py-1 text-[11px] text-terminal-muted">
+                Lecture seule — ouvrez MetaTrader 5 pour lire le compte
+              </span>
             )}
-          </button>
+          </div>
 
-          {editMode && (
+          {/* Filtres + Actions */}
+          <div className="flex flex-wrap items-center gap-2">
+            <select
+              aria-label="Sélecteur de symbole"
+              value={filters.symbol}
+              onChange={(e) =>
+                onFiltersChange({ ...filters, symbol: e.target.value })
+              }
+              className="glass-input h-8 rounded-lg px-2.5 text-xs"
+            >
+              <option value="ALL" className="bg-slate-900 text-slate-100">
+                Tous les actifs
+              </option>
+              {mergedSymbols.map((sym) => (
+                <option key={sym} value={sym} className="bg-slate-900 text-slate-100">
+                  {sym}
+                </option>
+              ))}
+            </select>
+
+            <div className="glass-input flex h-8 items-center gap-1.5 rounded-lg px-2 text-xs">
+              <Calendar className="h-3.5 w-3.5 text-terminal-muted" />
+              <input
+                type="date"
+                aria-label="Date de début"
+                value={filters.fromDate}
+                onChange={(e) =>
+                  onFiltersChange({ ...filters, fromDate: e.target.value })
+                }
+                className="bg-transparent font-mono tabular-nums text-xs text-terminal-text focus:outline-none"
+              />
+              <span className="text-terminal-muted">→</span>
+              <input
+                type="date"
+                aria-label="Date de fin"
+                value={filters.toDate}
+                onChange={(e) =>
+                  onFiltersChange({ ...filters, toDate: e.target.value })
+                }
+                className="bg-transparent font-mono tabular-nums text-xs text-terminal-text focus:outline-none"
+              />
+            </div>
+
             <button
               type="button"
-              onClick={onResetLayout}
-              className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-terminal-border bg-terminal-bg px-2.5 text-xs text-terminal-muted transition hover:border-loss/60 hover:text-terminal-text"
-              title="Réinitialiser la disposition des widgets"
+              onClick={onSync}
+              disabled={syncing}
+              className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-accent px-3 text-xs font-semibold text-slate-950 shadow-sm transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-60"
             >
-              <RotateCcw className="h-3.5 w-3.5" />
-              Réinitialiser
+              <RefreshCw className={`h-3.5 w-3.5 ${syncing ? "animate-spin" : ""}`} />
+              {syncing ? "Sync..." : "Synchroniser MT5"}
             </button>
-          )}
-        </div>
-      </div>
 
-      {syncMessage && (
-        <div className="mt-1.5 text-right text-[11px] text-terminal-muted">
-          {syncMessage}
+            <button
+              type="button"
+              onClick={onToggleEditMode}
+              className={`inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium transition ${
+                editMode
+                  ? "border-accent bg-accent/20 text-accent"
+                  : "border-white/10 bg-white/[0.05] text-terminal-text hover:border-white/25"
+              }`}
+            >
+              {editMode ? (
+                <>
+                  <Unlock className="h-3.5 w-3.5" />
+                  Verrouiller
+                </>
+              ) : (
+                <>
+                  <Lock className="h-3.5 w-3.5" />
+                  Disposition
+                </>
+              )}
+            </button>
+
+            {editMode && (
+              <button
+                type="button"
+                onClick={onResetLayout}
+                className="inline-flex h-8 items-center gap-1 rounded-lg border border-white/10 bg-white/[0.04] px-2.5 text-xs text-terminal-muted transition hover:border-loss/60 hover:text-loss"
+                title="Réinitialiser la disposition des widgets"
+              >
+                <RotateCcw className="h-3.5 w-3.5" />
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={onOpenStudio}
+              className="glass-pill inline-flex h-8 items-center gap-1.5 rounded-lg px-3 text-xs font-medium text-terminal-text transition hover:border-accent/60 hover:text-accent"
+              title="Ouvrir le Studio d'interface"
+            >
+              <Sparkles className="h-3.5 w-3.5 text-accent" />
+              Studio
+            </button>
+          </div>
         </div>
-      )}
-    </header>
+
+        {syncMessage && (
+          <div className="mt-1.5 text-right text-[11px] text-terminal-muted">
+            {syncMessage}
+          </div>
+        )}
+      </header>
+    </div>
   );
 }

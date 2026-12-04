@@ -83,7 +83,7 @@ export function TradesHistoryWidget({
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder="Rechercher symbole, tag, note..."
-            className="h-7 w-52 rounded-md border border-terminal-border bg-terminal-bg pl-7 pr-2 text-xs text-terminal-text placeholder:text-terminal-muted/70 focus:border-accent focus:outline-none"
+            className="glass-input h-7 w-52 rounded-lg pl-7 pr-2 text-xs placeholder:text-terminal-muted/70"
           />
         </div>
       }
@@ -95,7 +95,7 @@ export function TradesHistoryWidget({
       ) : (
         <table className="w-full border-collapse text-left text-xs">
           <thead>
-            <tr className="border-b border-terminal-border text-[11px] uppercase text-terminal-muted">
+            <tr className="border-b border-white/10 text-[11px] uppercase text-terminal-muted">
               <th className="py-1.5 pr-3">ID</th>
               <th className="py-1.5 pr-3">
                 <button
@@ -147,7 +147,7 @@ export function TradesHistoryWidget({
               </th>
             </tr>
           </thead>
-          <tbody className="divide-y divide-terminal-border/50">
+          <tbody className="divide-y divide-white/[0.06] tabular-nums">
             {filteredTrades.map((trade) => {
               const isSelected = selectedPositionId === trade.position_id;
               return (
@@ -157,7 +157,7 @@ export function TradesHistoryWidget({
                   className={`cursor-pointer transition-colors ${
                     isSelected
                       ? "bg-accent/15"
-                      : "hover:bg-terminal-elevated/70"
+                      : "hover:bg-white/[0.04]"
                   }`}
                 >
                   <td className="py-2 pr-3 font-mono text-terminal-muted">

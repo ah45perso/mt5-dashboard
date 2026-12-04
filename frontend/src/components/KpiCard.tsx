@@ -27,26 +27,34 @@ export function KpiCard({
 }: KpiCardProps) {
   return (
     <div
-      className={`flex h-full w-full flex-col justify-between rounded-xl border bg-terminal-panel px-4 py-3 transition-colors ${
+      className={`glass-card flex h-full w-full flex-col justify-between px-4 py-3 transition-all ${
         editMode
-          ? "widget-drag-handle cursor-grab border-accent/60 ring-1 ring-accent/20 active:cursor-grabbing"
-          : "border-terminal-border"
+          ? "widget-drag-handle cursor-grab ring-1 ring-accent/70 active:cursor-grabbing"
+          : ""
       }`}
     >
       <div className="flex items-center justify-between gap-2">
-        <span className="truncate text-[11px] font-semibold uppercase tracking-wider text-terminal-muted">
+        <span className="truncate text-[10px] font-semibold uppercase tracking-[0.08em] text-terminal-muted">
           {label}
         </span>
-        <div className="flex items-center gap-1.5 text-terminal-muted">
+        <div className="flex items-center gap-1.5">
           {editMode && <GripHorizontal className="h-3.5 w-3.5 text-accent" />}
-          {icon}
+          {icon && (
+            <span className="flex h-6 w-6 items-center justify-center rounded-lg bg-white/[0.06] text-accent">
+              {icon}
+            </span>
+          )}
         </div>
       </div>
-      <div className={`mt-1 truncate font-mono text-xl font-bold ${TONE_CLASS[tone]}`}>
+      <div
+        className={`mt-1 truncate font-mono tabular-nums text-xl font-bold tracking-tight ${TONE_CLASS[tone]}`}
+      >
         {value}
       </div>
       {subtext && (
-        <div className="truncate text-[11px] text-terminal-muted">{subtext}</div>
+        <div className="truncate font-mono tabular-nums text-[11px] text-terminal-muted">
+          {subtext}
+        </div>
       )}
     </div>
   );

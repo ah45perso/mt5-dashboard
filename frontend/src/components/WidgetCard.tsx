@@ -18,24 +18,26 @@ export function WidgetCard({
 }: WidgetCardProps) {
   return (
     <div
-      className={`flex h-full w-full flex-col overflow-hidden rounded-xl border bg-terminal-panel shadow-sm transition-colors ${
-        editMode
-          ? "border-accent/60 ring-1 ring-accent/20"
-          : "border-terminal-border"
+      className={`glass-card flex h-full w-full flex-col overflow-hidden transition-all ${
+        editMode ? "ring-1 ring-accent/70" : ""
       }`}
     >
       <div
-        className={`flex shrink-0 items-center justify-between border-b border-terminal-border/80 px-3.5 py-2 ${
-          editMode ? "widget-drag-handle cursor-grab active:cursor-grabbing bg-terminal-elevated/70" : ""
+        className={`flex shrink-0 items-center justify-between border-b border-white/10 px-4 py-2.5 ${
+          editMode
+            ? "widget-drag-handle cursor-grab bg-white/[0.04] active:cursor-grabbing"
+            : ""
         }`}
       >
         <div className="flex min-w-0 items-center gap-2">
           {editMode && <GripHorizontal className="h-4 w-4 shrink-0 text-accent" />}
-          <h2 className="truncate text-xs font-semibold uppercase tracking-wider text-terminal-muted">
+          <h2 className="truncate text-[11px] font-semibold uppercase tracking-[0.08em] text-terminal-muted">
             {title}
           </h2>
           {subtitle && (
-            <span className="truncate text-xs text-terminal-muted/70">{subtitle}</span>
+            <span className="truncate text-[11px] text-terminal-muted/70">
+              {subtitle}
+            </span>
           )}
         </div>
         {headerRight && <div className="ml-2 shrink-0">{headerRight}</div>}

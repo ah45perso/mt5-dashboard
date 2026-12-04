@@ -1,6 +1,7 @@
-import { app, BrowserWindow, ipcMain } from "electron";
+import { app, BrowserWindow, dialog, ipcMain } from "electron";
 import { ChildProcess, spawn } from "node:child_process";
 import crypto from "node:crypto";
+import fs from "node:fs/promises";
 import http from "node:http";
 import net from "node:net";
 import path from "node:path";
@@ -9,6 +10,18 @@ interface BackendConfig {
   baseUrl: string;
   token: string;
 }
+
+interface WallpaperResult {
+  dataUrl: string;
+  filename: string;
+}
+
+const WALLPAPER_EXTENSIONS: Record<string, string> = {
+  ".png": "image/png",
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+  ".webp": "image/webp",
+};
 
 const HOST = "127.0.0.1";
 const DEV_SERVER_URL = process.env.VITE_DEV_SERVER_URL ?? "http://127.0.0.1:5173";
@@ -221,6 +234,81 @@ ipcMain.handle("mt5dash:get-backend-config", (): BackendConfig => {
   }
   return backendConfig;
 });
+
+async function clearStoredWallpapers(): Promise<void> {
+  const userDataDir = app.getPath("userData");
+  for (const ext of Object.keys(WALLPAPER_EXTENSIONS)) {
+    const candidate = path.join(userDataDir, `custom-wallpaper${ext}`);
+    try {
+      await fs.unlink(candidate);
+    } catch {
+      // File may not exist
+    }
+  }
+}
+
+async function readStoredWallpaper(): Promise<WallpaperResult | null> {
+  const userDataDir = app.getPath("userData");
+  for (const [ext, mime] of Object.entries(WALLPAPER_EXTENSIONS)) {
+    const candidate = path.join(userDataDir, `custom-wallpaper${ext}`);
+    try {
+      const buffer = await fs.readFile(candidate);
+      return {
+        dataUrl: `data:${mime};base64,${buffer.toString("base64")}`,
+        filename: path.basename(candidate),
+      };
+    } catch {
+      // Try next extension
+    }
+  }
+  return null;
+}
+
+ipcMain.handle("mt5dash:get-wallpaper", async (): Promise<WallpaperResult | null> => {
+  return readStoredWallpaper();
+});
+
+ipcMain.handle("mt5dash:clear-wallpaper", async (): Promise<void> => {
+  await clearStoredWallpapers();
+});
+
+ipcMain.handle(
+  "mt5dash:select-wallpaper",
+  async (): Promise<WallpaperResult | null> => {
+    const options: Electron.OpenDialogOptions = {
+      title: "Choisir un fond d'écran local",
+      properties: ["openFile"],
+      filters: [
+        { name: "Images (PNG, JPG, WEBP)", extensions: ["png", "jpg", "jpeg", "webp"] },
+      ],
+    };
+
+    const result = mainWindow
+      ? await dialog.showOpenDialog(mainWindow, options)
+      : await dialog.showOpenDialog(options);
+
+    if (result.canceled || result.filePaths.length === 0) {
+      return null;
+    }
+
+    const sourcePath = result.filePaths[0];
+    const ext = path.extname(sourcePath).toLowerCase();
+    const mime = WALLPAPER_EXTENSIONS[ext];
+    if (!mime) {
+      return null;
+    }
+
+    await clearStoredWallpapers();
+    const targetPath = path.join(app.getPath("userData"), `custom-wallpaper${ext}`);
+    await fs.copyFile(sourcePath, targetPath);
+    const buffer = await fs.readFile(targetPath);
+
+    return {
+      dataUrl: `data:${mime};base64,${buffer.toString("base64")}`,
+      filename: path.basename(sourcePath),
+    };
+  }
+);
 
 app.whenReady().then(async () => {
   try {

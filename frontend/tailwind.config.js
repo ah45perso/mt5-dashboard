@@ -5,16 +5,16 @@ export default {
     extend: {
       colors: {
         terminal: {
-          bg: "#0b0f17",
+          bg: "#070b14",
           panel: "#111827",
           elevated: "#182235",
           border: "#243047",
-          text: "#e5ecf6",
-          muted: "#8ea0bd",
+          text: "#eef4fc",
+          muted: "#94a6c2",
         },
-        profit: "#10b981",
-        loss: "#ef4444",
-        accent: "#38bdf8",
+        profit: "var(--profit-color, #10b981)",
+        loss: "var(--loss-color, #ef4444)",
+        accent: "rgb(var(--accent-rgb-space, 56 189 248) / <alpha-value>)",
       },
       fontFamily: {
         mono: ["Consolas", "ui-monospace", "SFMono-Regular", "Menlo", "monospace"],

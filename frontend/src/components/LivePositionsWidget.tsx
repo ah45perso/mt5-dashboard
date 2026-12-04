@@ -49,7 +49,7 @@ export function LivePositionsWidget({
       ) : (
         <table className="w-full border-collapse text-left text-xs">
           <thead>
-            <tr className="border-b border-terminal-border text-[11px] uppercase text-terminal-muted">
+            <tr className="border-b border-white/10 text-[11px] uppercase text-terminal-muted">
               <th className="py-1.5 pr-3">Ticket</th>
               <th className="py-1.5 pr-3">Symbole</th>
               <th className="py-1.5 pr-3">Sens</th>
@@ -62,9 +62,9 @@ export function LivePositionsWidget({
               <th className="py-1.5 text-right">Ouvert le</th>
             </tr>
           </thead>
-          <tbody className="divide-y divide-terminal-border/50 font-mono">
+          <tbody className="divide-y divide-white/[0.06] font-mono tabular-nums">
             {positions.map((pos) => (
-              <tr key={pos.ticket} className="hover:bg-terminal-elevated/50">
+              <tr key={pos.ticket} className="transition-colors hover:bg-white/[0.04]">
                 <td className="py-1.5 pr-3 text-terminal-muted">#{pos.ticket}</td>
                 <td className="py-1.5 pr-3 font-sans font-semibold text-terminal-text">
                   {pos.symbol}

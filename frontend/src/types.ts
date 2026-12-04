@@ -3,8 +3,16 @@ export interface BackendConfig {
   token: string;
 }
 
+export interface WallpaperResult {
+  dataUrl: string;
+  filename: string;
+}
+
 export interface MT5DashBridge {
   getBackendConfig: () => Promise<BackendConfig>;
+  selectWallpaper: () => Promise<WallpaperResult | null>;
+  getWallpaper: () => Promise<WallpaperResult | null>;
+  clearWallpaper: () => Promise<void>;
 }
 
 declare global {

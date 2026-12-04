@@ -6,9 +6,16 @@ Object.defineProperty(exports, "__esModule", { value: true });
 const electron_1 = require("electron");
 const node_child_process_1 = require("node:child_process");
 const node_crypto_1 = __importDefault(require("node:crypto"));
+const promises_1 = __importDefault(require("node:fs/promises"));
 const node_http_1 = __importDefault(require("node:http"));
 const node_net_1 = __importDefault(require("node:net"));
 const node_path_1 = __importDefault(require("node:path"));
+const WALLPAPER_EXTENSIONS = {
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".webp": "image/webp",
+};
 const HOST = "127.0.0.1";
 const DEV_SERVER_URL = process.env.VITE_DEV_SERVER_URL ?? "http://127.0.0.1:5173";
 const HEALTH_TIMEOUT_MS = 15_000;
@@ -190,6 +197,70 @@ electron_1.ipcMain.handle("mt5dash:get-backend-config", () => {
         throw new Error("Configuration du backend local indisponible.");
     }
     return backendConfig;
+});
+async function clearStoredWallpapers() {
+    const userDataDir = electron_1.app.getPath("userData");
+    for (const ext of Object.keys(WALLPAPER_EXTENSIONS)) {
+        const candidate = node_path_1.default.join(userDataDir, `custom-wallpaper${ext}`);
+        try {
+            await promises_1.default.unlink(candidate);
+        }
+        catch {
+            // File may not exist
+        }
+    }
+}
+async function readStoredWallpaper() {
+    const userDataDir = electron_1.app.getPath("userData");
+    for (const [ext, mime] of Object.entries(WALLPAPER_EXTENSIONS)) {
+        const candidate = node_path_1.default.join(userDataDir, `custom-wallpaper${ext}`);
+        try {
+            const buffer = await promises_1.default.readFile(candidate);
+            return {
+                dataUrl: `data:${mime};base64,${buffer.toString("base64")}`,
+                filename: node_path_1.default.basename(candidate),
+            };
+        }
+        catch {
+            // Try next extension
+        }
+    }
+    return null;
+}
+electron_1.ipcMain.handle("mt5dash:get-wallpaper", async () => {
+    return readStoredWallpaper();
+});
+electron_1.ipcMain.handle("mt5dash:clear-wallpaper", async () => {
+    await clearStoredWallpapers();
+});
+electron_1.ipcMain.handle("mt5dash:select-wallpaper", async () => {
+    const options = {
+        title: "Choisir un fond d'écran local",
+        properties: ["openFile"],
+        filters: [
+            { name: "Images (PNG, JPG, WEBP)", extensions: ["png", "jpg", "jpeg", "webp"] },
+        ],
+    };
+    const result = mainWindow
+        ? await electron_1.dialog.showOpenDialog(mainWindow, options)
+        : await electron_1.dialog.showOpenDialog(options);
+    if (result.canceled || result.filePaths.length === 0) {
+        return null;
+    }
+    const sourcePath = result.filePaths[0];
+    const ext = node_path_1.default.extname(sourcePath).toLowerCase();
+    const mime = WALLPAPER_EXTENSIONS[ext];
+    if (!mime) {
+        return null;
+    }
+    await clearStoredWallpapers();
+    const targetPath = node_path_1.default.join(electron_1.app.getPath("userData"), `custom-wallpaper${ext}`);
+    await promises_1.default.copyFile(sourcePath, targetPath);
+    const buffer = await promises_1.default.readFile(targetPath);
+    return {
+        dataUrl: `data:${mime};base64,${buffer.toString("base64")}`,
+        filename: node_path_1.default.basename(sourcePath),
+    };
 });
 electron_1.app.whenReady().then(async () => {
     try {
