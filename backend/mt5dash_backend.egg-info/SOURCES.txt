@@ -1,0 +1,8 @@
+pyproject.toml
+app/__init__.py
+app/sources/__init__.py
+mt5dash_backend.egg-info/PKG-INFO
+mt5dash_backend.egg-info/SOURCES.txt
+mt5dash_backend.egg-info/dependency_links.txt
+mt5dash_backend.egg-info/requires.txt
+mt5dash_backend.egg-info/top_level.txt
