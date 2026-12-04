@@ -90,25 +90,40 @@ async function startBackend(): Promise<BackendConfig> {
   const port = await findFreePort();
   const token = crypto.randomBytes(32).toString("hex");
 
-  // dist-electron/main.js -> frontend/ -> racine du projet
-  const repoRoot = path.resolve(__dirname, "..", "..");
-  const pythonExe = path.join(repoRoot, ".venv", "Scripts", "python.exe");
-  const backendEntry = path.join(repoRoot, "backend", "app", "main.py");
-  const backendRoot = path.join(repoRoot, "backend");
+  if (app.isPackaged) {
+    const backendDir = path.join(process.resourcesPath, "backend");
+    const backendExe = path.join(backendDir, "mt5dash-backend.exe");
 
-  backendProcess = spawn(
-    pythonExe,
-    [backendEntry, "--port", String(port), "--token", token],
-    {
-      cwd: backendRoot,
-      windowsHide: true,
-      stdio: ["ignore", "pipe", "pipe"],
-      env: {
-        ...process.env,
-        PYTHONPATH: backendRoot,
-      },
-    }
-  );
+    backendProcess = spawn(
+      backendExe,
+      ["--port", String(port), "--token", token],
+      {
+        cwd: backendDir,
+        windowsHide: true,
+        stdio: ["ignore", "pipe", "pipe"],
+      }
+    );
+  } else {
+    // dist-electron/main.js -> frontend/ -> racine du projet
+    const repoRoot = path.resolve(__dirname, "..", "..");
+    const pythonExe = path.join(repoRoot, ".venv", "Scripts", "python.exe");
+    const backendEntry = path.join(repoRoot, "backend", "app", "main.py");
+    const backendRoot = path.join(repoRoot, "backend");
+
+    backendProcess = spawn(
+      pythonExe,
+      [backendEntry, "--port", String(port), "--token", token],
+      {
+        cwd: backendRoot,
+        windowsHide: true,
+        stdio: ["ignore", "pipe", "pipe"],
+        env: {
+          ...process.env,
+          PYTHONPATH: backendRoot,
+        },
+      }
+    );
+  }
 
   backendProcess.stderr?.on("data", (chunk: Buffer) => {
     const line = chunk.toString("utf-8").trim();

@@ -3,13 +3,19 @@
 from __future__ import annotations
 
 from collections import defaultdict
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 
 from pydantic import BaseModel, ConfigDict
 
 from app.sources.base import DataSource, Deal
-from app.storage import Storage, TradeUpsert
+from app.storage import (
+    Storage,
+    TradeUpsert,
+    compute_planned_rr,
+    compute_realized_r,
+    estimate_risk_amount,
+)
 
 _TRADE_DEAL_TYPES = frozenset({"BUY", "SELL"})
 _ENTRY_KINDS = frozenset({"IN", "INOUT"})
@@ -35,7 +41,21 @@ def _weighted_average_price(deals: Sequence[Deal]) -> float:
     return sum(deal.price * deal.volume for deal in deals) / total_volume
 
 
-def reconstruct_trades(deals: Sequence[Deal]) -> list[TradeUpsert]:
+def _extract_sl_tp_from_deals(ordered: Sequence[Deal]) -> tuple[float | None, float | None]:
+    initial_sl: float | None = None
+    take_profit: float | None = None
+    for deal in ordered:
+        if initial_sl is None and deal.sl > 0.0:
+            initial_sl = deal.sl
+        if deal.tp > 0.0:
+            take_profit = deal.tp
+    return initial_sl, take_profit
+
+
+def reconstruct_trades(
+    deals: Sequence[Deal],
+    sl_tp_by_position: Mapping[int, tuple[float | None, float | None]] | None = None,
+) -> list[TradeUpsert]:
     """Regroupe les deals par position_id pour reconstituer les trades fermés complets.
 
     Les opérations de solde/dépôt/retrait/crédit (type hors BUY/SELL ou position_id <= 0)
@@ -49,6 +69,7 @@ def reconstruct_trades(deals: Sequence[Deal]) -> list[TradeUpsert]:
             continue
         grouped[deal.position_id].append(deal)
 
+    sl_tp_lookup = sl_tp_by_position or {}
     reconstructed: list[TradeUpsert] = []
     for position_id, group in grouped.items():
         ordered = sorted(group, key=lambda d: (d.time, d.ticket))
@@ -60,10 +81,21 @@ def reconstruct_trades(deals: Sequence[Deal]) -> list[TradeUpsert]:
             continue
 
         volume = sum(d.volume for d in entry_deals)
+        open_price = _weighted_average_price(entry_deals)
+        close_price = _weighted_average_price(exit_deals)
         gross_profit = sum(d.profit for d in ordered)
         swap = sum(d.swap for d in ordered)
         commission = sum(d.commission for d in ordered)
         net_pnl = gross_profit + swap + commission
+
+        order_sl, order_tp = sl_tp_lookup.get(position_id, (None, None))
+        deal_sl, deal_tp = _extract_sl_tp_from_deals(ordered)
+        initial_sl = order_sl if order_sl is not None else deal_sl
+        take_profit = order_tp if order_tp is not None else deal_tp
+
+        planned_rr = compute_planned_rr(open_price, initial_sl, take_profit)
+        risk_amount = estimate_risk_amount(open_price, close_price, gross_profit, initial_sl)
+        realized_r = compute_realized_r(net_pnl, risk_amount)
 
         reconstructed.append(
             TradeUpsert(
@@ -73,12 +105,17 @@ def reconstruct_trades(deals: Sequence[Deal]) -> list[TradeUpsert]:
                 volume=volume,
                 open_time=entry_deals[0].time,
                 close_time=exit_deals[-1].time,
-                open_price=_weighted_average_price(entry_deals),
-                close_price=_weighted_average_price(exit_deals),
+                open_price=open_price,
+                close_price=close_price,
                 gross_profit=gross_profit,
                 swap=swap,
                 commission=commission,
                 net_pnl=net_pnl,
+                initial_sl=initial_sl,
+                take_profit=take_profit,
+                risk_amount=risk_amount,
+                planned_rr=planned_rr,
+                realized_r=realized_r,
             )
         )
 
@@ -97,6 +134,7 @@ def sync_trades(
     end = to_dt if to_dt is not None else datetime.now(tz=UTC) + timedelta(days=1)
 
     deals = source.get_closed_deals(start, end)
-    trades = reconstruct_trades(deals)
+    sl_tp_map = source.get_position_sl_tp(start, end)
+    trades = reconstruct_trades(deals, sl_tp_by_position=sl_tp_map)
     synced = storage.upsert_trades(trades)
     return SyncResult(deals_fetched=len(deals), trades_synced=synced)

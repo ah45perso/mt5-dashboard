@@ -27,6 +27,55 @@ EXTENSION_TO_MEDIA_TYPE: dict[str, str] = {
 
 MAX_SCREENSHOT_BYTES = 15 * 1024 * 1024  # 15 Mo
 
+_TRADES_RISK_MIGRATIONS: tuple[tuple[str, str], ...] = (
+    ("initial_sl", "REAL"),
+    ("take_profit", "REAL"),
+    ("risk_amount", "REAL"),
+    ("planned_rr", "REAL"),
+    ("realized_r", "REAL"),
+)
+
+
+def compute_planned_rr(
+    open_price: float,
+    initial_sl: float | None,
+    take_profit: float | None,
+) -> float | None:
+    """Calcule le ratio Risk/Reward prévu : |TP - open| / |open - SL|."""
+    if initial_sl is None or take_profit is None:
+        return None
+    risk_distance = abs(open_price - initial_sl)
+    if risk_distance == 0.0:
+        return None
+    return abs(take_profit - open_price) / risk_distance
+
+
+def estimate_risk_amount(
+    open_price: float,
+    close_price: float,
+    gross_profit: float,
+    initial_sl: float | None,
+) -> float | None:
+    """Estime le risque en devise du compte à partir de la distance SL et du trade réalisé."""
+    if initial_sl is None:
+        return None
+    sl_distance = abs(open_price - initial_sl)
+    if sl_distance == 0.0:
+        return None
+    price_move = abs(close_price - open_price)
+    if price_move == 0.0 or gross_profit == 0.0:
+        return None
+    value_per_price_unit = abs(gross_profit) / price_move
+    estimated = sl_distance * value_per_price_unit
+    return estimated if estimated > 0.0 else None
+
+
+def compute_realized_r(net_pnl: float, risk_amount: float | None) -> float | None:
+    """Calcule le R-multiple réalisé : net_pnl / risk_amount lorsque risk_amount > 0."""
+    if risk_amount is None or risk_amount <= 0.0:
+        return None
+    return net_pnl / risk_amount
+
 
 def resolve_data_dir() -> Path:
     """Résout le dossier de données local (MT5DASH_DATA_DIR ou %APPDATA%\\MT5Dash)."""
@@ -58,6 +107,14 @@ def _from_iso(value: str) -> datetime:
     return parsed.astimezone(UTC)
 
 
+def _opt_float(value: object) -> float | None:
+    if value is None:
+        return None
+    if isinstance(value, (int, float)):
+        return float(value)
+    return None
+
+
 class TradeUpsert(BaseModel):
     """Données d'un trade fermé prêt à être inséré ou mis à jour depuis MT5."""
 
@@ -75,6 +132,11 @@ class TradeUpsert(BaseModel):
     swap: float
     commission: float
     net_pnl: float
+    initial_sl: float | None = None
+    take_profit: float | None = None
+    risk_amount: float | None = None
+    planned_rr: float | None = None
+    realized_r: float | None = None
 
 
 class ScreenshotRecord(BaseModel):
@@ -90,7 +152,7 @@ class ScreenshotRecord(BaseModel):
 
 
 class TradeRecord(BaseModel):
-    """Trade fermé stocké dans SQLite avec ses notes et tags."""
+    """Trade fermé stocké dans SQLite avec ses notes, tags et métriques de risque."""
 
     model_config = ConfigDict(frozen=True)
 
@@ -108,6 +170,11 @@ class TradeRecord(BaseModel):
     net_pnl: float
     notes: str = ""
     tags: list[str] = Field(default_factory=list)
+    initial_sl: float | None = None
+    take_profit: float | None = None
+    risk_amount: float | None = None
+    planned_rr: float | None = None
+    realized_r: float | None = None
 
 
 class TradeDetail(TradeRecord):
@@ -126,7 +193,7 @@ class Storage:
         self.initialize()
 
     def initialize(self) -> None:
-        """Crée l'arborescence locale et initialise le schéma SQLite."""
+        """Crée l'arborescence locale, initialise le schéma SQLite et applique les migrations."""
         self.data_dir.mkdir(parents=True, exist_ok=True)
         self.shots_dir.mkdir(parents=True, exist_ok=True)
         with self._connect() as conn:
@@ -146,7 +213,12 @@ class Storage:
                     commission REAL NOT NULL,
                     net_pnl REAL NOT NULL,
                     notes TEXT NOT NULL DEFAULT '',
-                    tags_json TEXT NOT NULL DEFAULT '[]'
+                    tags_json TEXT NOT NULL DEFAULT '[]',
+                    initial_sl REAL,
+                    take_profit REAL,
+                    risk_amount REAL,
+                    planned_rr REAL,
+                    realized_r REAL
                 );
 
                 CREATE INDEX IF NOT EXISTS idx_trades_symbol
@@ -167,6 +239,18 @@ class Storage:
                     ON screenshots(position_id);
                 """
             )
+            self._migrate_trades_table(conn)
+
+    @staticmethod
+    def _migrate_trades_table(conn: sqlite3.Connection) -> None:
+        """Ajoute les colonnes de gestion du risque sans perte de données si absentes."""
+        rows = conn.execute("PRAGMA table_info(trades)").fetchall()
+        existing_columns = {str(row["name"]) for row in rows}
+        for column_name, column_type in _TRADES_RISK_MIGRATIONS:
+            if column_name not in existing_columns:
+                conn.execute(
+                    f"ALTER TABLE trades ADD COLUMN {column_name} {column_type}"
+                )
 
     def _connect(self) -> sqlite3.Connection:
         conn = sqlite3.connect(self.db_path)
@@ -193,6 +277,11 @@ class Storage:
             net_pnl=float(row["net_pnl"]),
             notes=str(row["notes"]),
             tags=tags,
+            initial_sl=_opt_float(row["initial_sl"]),
+            take_profit=_opt_float(row["take_profit"]),
+            risk_amount=_opt_float(row["risk_amount"]),
+            planned_rr=_opt_float(row["planned_rr"]),
+            realized_r=_opt_float(row["realized_r"]),
         )
 
     @staticmethod
@@ -206,7 +295,7 @@ class Storage:
         )
 
     def upsert_trades(self, trades: Sequence[TradeUpsert]) -> int:
-        """Insère ou met à jour les trades sans écraser les notes ni les tags existants."""
+        """Insère ou met à jour les trades sans écraser notes, tags ni valeurs R:R manuelles."""
         if not trades:
             return 0
 
@@ -224,6 +313,11 @@ class Storage:
                 trade.swap,
                 trade.commission,
                 trade.net_pnl,
+                trade.initial_sl,
+                trade.take_profit,
+                trade.risk_amount,
+                trade.planned_rr,
+                trade.realized_r,
             )
             for trade in trades
         ]
@@ -234,9 +328,10 @@ class Storage:
                 INSERT INTO trades (
                     position_id, symbol, direction, volume,
                     open_time, close_time, open_price, close_price,
-                    gross_profit, swap, commission, net_pnl
+                    gross_profit, swap, commission, net_pnl,
+                    initial_sl, take_profit, risk_amount, planned_rr, realized_r
                 )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(position_id) DO UPDATE SET
                     symbol = excluded.symbol,
                     direction = excluded.direction,
@@ -248,7 +343,16 @@ class Storage:
                     gross_profit = excluded.gross_profit,
                     swap = excluded.swap,
                     commission = excluded.commission,
-                    net_pnl = excluded.net_pnl
+                    net_pnl = excluded.net_pnl,
+                    initial_sl = COALESCE(trades.initial_sl, excluded.initial_sl),
+                    take_profit = COALESCE(trades.take_profit, excluded.take_profit),
+                    risk_amount = COALESCE(trades.risk_amount, excluded.risk_amount),
+                    planned_rr = COALESCE(trades.planned_rr, excluded.planned_rr),
+                    realized_r = CASE
+                        WHEN COALESCE(trades.risk_amount, excluded.risk_amount) > 0
+                        THEN excluded.net_pnl / COALESCE(trades.risk_amount, excluded.risk_amount)
+                        ELSE COALESCE(trades.realized_r, excluded.realized_r)
+                    END
                 """,
                 rows,
             )
@@ -338,6 +442,63 @@ class Storage:
             )
             if cursor.rowcount == 0:
                 return None
+
+        return self.get_trade(position_id)
+
+    def update_trade_risk(
+        self,
+        position_id: int,
+        *,
+        initial_sl: float | None = None,
+        take_profit: float | None = None,
+        risk_amount: float | None = None,
+        fields_set: set[str],
+    ) -> TradeDetail | None:
+        """Met à jour SL initial, TP et/ou risque en devise puis recalcule planned_rr et realized_r."""
+        current = self.get_trade(position_id)
+        if current is None:
+            return None
+
+        new_sl = initial_sl if "initial_sl" in fields_set else current.initial_sl
+        new_tp = take_profit if "take_profit" in fields_set else current.take_profit
+
+        if "risk_amount" in fields_set:
+            if risk_amount is not None:
+                new_risk: float | None = risk_amount
+            else:
+                # Si risk_amount est explicitement vidé, on tente une estimation depuis initial_sl
+                new_risk = estimate_risk_amount(
+                    current.open_price,
+                    current.close_price,
+                    current.gross_profit,
+                    new_sl,
+                )
+        elif "initial_sl" in fields_set and current.risk_amount is None:
+            new_risk = estimate_risk_amount(
+                current.open_price,
+                current.close_price,
+                current.gross_profit,
+                new_sl,
+            )
+        else:
+            new_risk = current.risk_amount
+
+        planned_rr = compute_planned_rr(current.open_price, new_sl, new_tp)
+        realized_r = compute_realized_r(current.net_pnl, new_risk)
+
+        with self._connect() as conn:
+            conn.execute(
+                """
+                UPDATE trades
+                SET initial_sl = ?,
+                    take_profit = ?,
+                    risk_amount = ?,
+                    planned_rr = ?,
+                    realized_r = ?
+                WHERE position_id = ?
+                """,
+                (new_sl, new_tp, new_risk, planned_rr, realized_r, position_id),
+            )
 
         return self.get_trade(position_id)
 

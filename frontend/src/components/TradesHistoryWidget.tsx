@@ -4,7 +4,7 @@ import { formatCurrency, formatDateTime, formatPrice } from "../format";
 import type { TradeRecord } from "../types";
 import { WidgetCard } from "./WidgetCard";
 
-type SortField = "close_time" | "symbol" | "volume" | "net_pnl";
+type SortField = "close_time" | "symbol" | "volume" | "net_pnl" | "realized_r";
 
 interface TradesHistoryWidgetProps {
   trades: TradeRecord[];
@@ -60,6 +60,9 @@ export function TradesHistoryWidget({
           break;
         case "net_pnl":
           cmp = a.net_pnl - b.net_pnl;
+          break;
+        case "realized_r":
+          cmp = (a.realized_r ?? -Infinity) - (b.realized_r ?? -Infinity);
           break;
       }
       return sortDesc ? -cmp : cmp;
@@ -123,6 +126,15 @@ export function TradesHistoryWidget({
                   Net PnL <ArrowUpDown className="h-3 w-3" />
                 </button>
               </th>
+              <th className="py-1.5 pr-3 text-right">
+                <button
+                  type="button"
+                  onClick={() => toggleSort("realized_r")}
+                  className="inline-flex items-center gap-1 hover:text-terminal-text"
+                >
+                  R <ArrowUpDown className="h-3 w-3" />
+                </button>
+              </th>
               <th className="py-1.5 pr-3">Tags</th>
               <th className="py-1.5 text-right">
                 <button
@@ -177,6 +189,24 @@ export function TradesHistoryWidget({
                     }`}
                   >
                     {formatCurrency(trade.net_pnl, currency, true)}
+                  </td>
+                  <td className="py-2 pr-3 text-right font-mono">
+                    {trade.realized_r === null ? (
+                      <span className="text-terminal-muted">—</span>
+                    ) : (
+                      <span
+                        className={`inline-block rounded px-1.5 py-0.5 text-[11px] font-bold ${
+                          trade.realized_r > 0
+                            ? "bg-profit/15 text-profit"
+                            : trade.realized_r < 0
+                              ? "bg-loss/15 text-loss"
+                              : "bg-terminal-elevated text-terminal-muted"
+                        }`}
+                      >
+                        {trade.realized_r > 0 ? "+" : ""}
+                        {trade.realized_r.toFixed(2)}R
+                      </span>
+                    )}
                   </td>
                   <td className="py-2 pr-3">
                     <div className="flex flex-wrap items-center gap-1">

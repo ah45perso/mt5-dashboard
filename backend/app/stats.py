@@ -56,6 +56,9 @@ class TradingStats(BaseModel):
     max_drawdown_pct: float
     best_trade: float
     worst_trade: float
+    avg_planned_rr: float | None = None
+    avg_realized_r: float | None = None
+    total_r: float = 0.0
     equity_curve: list[EquityPoint] = Field(default_factory=list)
     by_symbol: dict[str, SymbolStats] = Field(default_factory=dict)
 
@@ -114,6 +117,9 @@ def compute_stats(trades: Sequence[TradeRecord]) -> TradingStats:
             max_drawdown_pct=0.0,
             best_trade=0.0,
             worst_trade=0.0,
+            avg_planned_rr=None,
+            avg_realized_r=None,
+            total_r=0.0,
             equity_curve=[],
             by_symbol={},
         )
@@ -166,6 +172,27 @@ def compute_stats(trades: Sequence[TradeRecord]) -> TradingStats:
         for symbol, symbol_trades in sorted(grouped.items())
     }
 
+    planned_rr_values = [
+        trade.planned_rr
+        for trade in ordered
+        if trade.planned_rr is not None
+    ]
+    realized_r_values = [
+        trade.realized_r
+        for trade in ordered
+        if trade.risk_amount is not None
+        and trade.risk_amount > 0.0
+        and trade.realized_r is not None
+    ]
+
+    avg_planned_rr = (
+        sum(planned_rr_values) / len(planned_rr_values) if planned_rr_values else None
+    )
+    avg_realized_r = (
+        sum(realized_r_values) / len(realized_r_values) if realized_r_values else None
+    )
+    total_r = sum(realized_r_values) if realized_r_values else 0.0
+
     return TradingStats(
         total_trades=total,
         net_pnl=net_pnl,
@@ -180,6 +207,9 @@ def compute_stats(trades: Sequence[TradeRecord]) -> TradingStats:
         max_drawdown_pct=max_drawdown_pct,
         best_trade=best_trade,
         worst_trade=worst_trade,
+        avg_planned_rr=avg_planned_rr,
+        avg_realized_r=avg_realized_r,
+        total_r=total_r,
         equity_curve=equity_curve,
         by_symbol=by_symbol,
     )

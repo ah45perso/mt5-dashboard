@@ -45,6 +45,12 @@ export function TradeInspectorDrawer({
   const [savingNotes, setSavingNotes] = useState(false);
   const [saveFeedback, setSaveFeedback] = useState<string | null>(null);
 
+  const [initialSlInput, setInitialSlInput] = useState("");
+  const [takeProfitInput, setTakeProfitInput] = useState("");
+  const [riskAmountInput, setRiskAmountInput] = useState("");
+  const [savingRisk, setSavingRisk] = useState(false);
+  const [riskFeedback, setRiskFeedback] = useState<string | null>(null);
+
   const [caption, setCaption] = useState("");
   const [uploading, setUploading] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
@@ -105,6 +111,12 @@ export function TradeInspectorDrawer({
         setTrade(detail);
         setNotes(detail.notes);
         setTags(detail.tags);
+        setInitialSlInput(detail.initial_sl !== null ? String(detail.initial_sl) : "");
+        setTakeProfitInput(detail.take_profit !== null ? String(detail.take_profit) : "");
+        setRiskAmountInput(
+          detail.risk_amount !== null ? detail.risk_amount.toFixed(2) : ""
+        );
+        setRiskFeedback(null);
         void loadScreenshotUrls(detail.screenshots);
       })
       .catch((err: unknown) => {
@@ -277,6 +289,49 @@ export function TradeInspectorDrawer({
     }
   };
 
+  const parseOptionalNumber = (raw: string): number | null => {
+    const trimmed = raw.trim().replace(",", ".");
+    if (!trimmed) {
+      return null;
+    }
+    const parsed = Number(trimmed);
+    return Number.isFinite(parsed) ? parsed : null;
+  };
+
+  const handleSaveRisk = async () => {
+    if (positionId === null) {
+      return;
+    }
+    setSavingRisk(true);
+    setError(null);
+    setRiskFeedback(null);
+    try {
+      const updated = await api.updateTradeRisk(positionId, {
+        initial_sl: parseOptionalNumber(initialSlInput),
+        take_profit: parseOptionalNumber(takeProfitInput),
+        risk_amount: parseOptionalNumber(riskAmountInput),
+      });
+      setTrade(updated);
+      setInitialSlInput(updated.initial_sl !== null ? String(updated.initial_sl) : "");
+      setTakeProfitInput(
+        updated.take_profit !== null ? String(updated.take_profit) : ""
+      );
+      setRiskAmountInput(
+        updated.risk_amount !== null ? updated.risk_amount.toFixed(2) : ""
+      );
+      onTradeUpdated(updated);
+      setRiskFeedback("Gestion du risque mise à jour.");
+    } catch (err: unknown) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : "Erreur lors de la mise à jour du risque."
+      );
+    } finally {
+      setSavingRisk(false);
+    }
+  };
+
   const handleDeleteScreenshot = async (shotId: string) => {
     setError(null);
     try {
@@ -417,6 +472,90 @@ export function TradeInspectorDrawer({
                   <span>Comm.: {formatCurrency(trade.commission, currency, true)}</span>
                 </div>
               </div>
+
+              {/* Gestion du risque (R:R) */}
+              <section className="space-y-3 rounded-xl border border-terminal-border bg-terminal-bg p-3.5">
+                <div className="flex items-center justify-between">
+                  <h3 className="text-xs font-semibold uppercase tracking-wider text-terminal-muted">
+                    Gestion du risque (R:R)
+                  </h3>
+                  <div className="flex items-center gap-2 font-mono text-xs">
+                    <span className="rounded bg-terminal-elevated px-2 py-0.5 text-terminal-text">
+                      R:R prévu :{" "}
+                      {trade.planned_rr !== null
+                        ? `1:${trade.planned_rr.toFixed(2)}`
+                        : "—"}
+                    </span>
+                    <span
+                      className={`rounded px-2 py-0.5 font-bold ${
+                        trade.realized_r === null
+                          ? "bg-terminal-elevated text-terminal-muted"
+                          : trade.realized_r > 0
+                            ? "bg-profit/15 text-profit"
+                            : trade.realized_r < 0
+                              ? "bg-loss/15 text-loss"
+                              : "bg-terminal-elevated text-terminal-muted"
+                      }`}
+                    >
+                      {trade.realized_r !== null
+                        ? `${trade.realized_r > 0 ? "+" : ""}${trade.realized_r.toFixed(2)}R`
+                        : "—"}
+                    </span>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-3 gap-2">
+                  <label className="block text-[11px] text-terminal-muted">
+                    SL initial
+                    <input
+                      type="number"
+                      step="any"
+                      value={initialSlInput}
+                      onChange={(e) => setInitialSlInput(e.target.value)}
+                      placeholder="Prix SL"
+                      className="mt-1 h-8 w-full rounded-lg border border-terminal-border bg-terminal-panel px-2 font-mono text-xs text-terminal-text focus:border-accent focus:outline-none"
+                    />
+                  </label>
+                  <label className="block text-[11px] text-terminal-muted">
+                    Take Profit
+                    <input
+                      type="number"
+                      step="any"
+                      value={takeProfitInput}
+                      onChange={(e) => setTakeProfitInput(e.target.value)}
+                      placeholder="Prix TP"
+                      className="mt-1 h-8 w-full rounded-lg border border-terminal-border bg-terminal-panel px-2 font-mono text-xs text-terminal-text focus:border-accent focus:outline-none"
+                    />
+                  </label>
+                  <label className="block text-[11px] text-terminal-muted">
+                    Risque ({currency})
+                    <input
+                      type="number"
+                      step="any"
+                      min="0"
+                      value={riskAmountInput}
+                      onChange={(e) => setRiskAmountInput(e.target.value)}
+                      placeholder="Auto depuis SL"
+                      className="mt-1 h-8 w-full rounded-lg border border-terminal-border bg-terminal-panel px-2 font-mono text-xs text-terminal-text focus:border-accent focus:outline-none"
+                    />
+                  </label>
+                </div>
+
+                <div className="flex items-center justify-between">
+                  <span className="text-[11px] text-profit">
+                    {riskFeedback ?? ""}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => void handleSaveRisk()}
+                    disabled={savingRisk}
+                    className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-accent/60 bg-accent/15 px-3 text-xs font-semibold text-accent transition hover:bg-accent/25 disabled:opacity-60"
+                  >
+                    <Save className="h-3.5 w-3.5" />
+                    {savingRisk ? "Calcul..." : "Mettre à jour R:R"}
+                  </button>
+                </div>
+              </section>
 
               {/* Notes & Tags */}
               <section className="space-y-3">

@@ -69,6 +69,8 @@ class Deal(BaseModel):
     time: datetime
     magic: int
     comment: str
+    sl: float = 0.0
+    tp: float = 0.0
 
 
 class DataSource(ABC):
@@ -85,3 +87,12 @@ class DataSource(ABC):
     @abstractmethod
     def get_closed_deals(self, from_dt: datetime, to_dt: datetime) -> list[Deal]:
         """Retourne la liste des transactions clôturées sur la période demandée."""
+
+    def get_position_sl_tp(
+        self,
+        from_dt: datetime,
+        to_dt: datetime,
+    ) -> dict[int, tuple[float | None, float | None]]:
+        """Retourne (initial_sl, take_profit) par position_id depuis l'historique si disponible."""
+        _ = (from_dt, to_dt)
+        return {}

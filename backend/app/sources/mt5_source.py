@@ -148,6 +148,40 @@ class MT5Source(DataSource):
                 time=datetime.fromtimestamp(int(deal.time), tz=UTC),
                 magic=int(deal.magic),
                 comment=str(deal.comment),
+                sl=float(getattr(deal, "sl", 0.0) or 0.0),
+                tp=float(getattr(deal, "tp", 0.0) or 0.0),
             )
             for deal in raw_deals
         ]
+
+    def get_position_sl_tp(
+        self,
+        from_dt: datetime,
+        to_dt: datetime,
+    ) -> dict[int, tuple[float | None, float | None]]:
+        """Lit en lecture seule les ordres historiques pour extraire le SL initial et le TP."""
+        self._ensure_connected()
+        raw_orders: Any = mt5.history_orders_get(from_dt, to_dt)
+        if not raw_orders:
+            return {}
+
+        ordered = sorted(
+            raw_orders,
+            key=lambda o: (int(getattr(o, "time_setup", 0) or 0), int(getattr(o, "ticket", 0) or 0)),
+        )
+        result: dict[int, tuple[float | None, float | None]] = {}
+        for order in ordered:
+            position_id = int(getattr(order, "position_id", 0) or 0)
+            if position_id <= 0:
+                continue
+
+            sl_val = float(getattr(order, "sl", 0.0) or 0.0)
+            tp_val = float(getattr(order, "tp", 0.0) or 0.0)
+            prev_sl, prev_tp = result.get(position_id, (None, None))
+
+            # On garde le premier SL non nul comme SL initial, et le dernier TP non nul
+            next_sl = prev_sl if prev_sl is not None else (sl_val if sl_val > 0.0 else None)
+            next_tp = tp_val if tp_val > 0.0 else prev_tp
+            result[position_id] = (next_sl, next_tp)
+
+        return result

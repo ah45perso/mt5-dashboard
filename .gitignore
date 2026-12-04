@@ -5,3 +5,13 @@ __pycache__/
 .mypy_cache/
 node_modules/
 dist/
+
+release/
+build/
+*.exe
+*.log
+
+release/
+build/
+*.exe
+*.log

@@ -65,6 +65,17 @@ export interface TradeRecord {
   net_pnl: number;
   notes: string;
   tags: string[];
+  initial_sl: number | null;
+  take_profit: number | null;
+  risk_amount: number | null;
+  planned_rr: number | null;
+  realized_r: number | null;
+}
+
+export interface TradeRiskUpdate {
+  initial_sl?: number | null;
+  take_profit?: number | null;
+  risk_amount?: number | null;
 }
 
 export interface TradeDetail extends TradeRecord {
@@ -109,6 +120,9 @@ export interface TradingStats {
   max_drawdown_pct: number;
   best_trade: number;
   worst_trade: number;
+  avg_planned_rr: number | null;
+  avg_realized_r: number | null;
+  total_r: number;
   equity_curve: EquityPoint[];
   by_symbol: Record<string, SymbolStats>;
 }

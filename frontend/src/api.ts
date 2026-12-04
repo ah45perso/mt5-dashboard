@@ -7,6 +7,7 @@ import type {
   TradeDetail,
   TradeFilters,
   TradeRecord,
+  TradeRiskUpdate,
   TradingStats,
 } from "./types";
 
@@ -105,6 +106,17 @@ export class MT5DashApiClient {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ notes, tags }),
+    });
+  }
+
+  async updateTradeRisk(
+    positionId: number,
+    payload: TradeRiskUpdate
+  ): Promise<TradeDetail> {
+    return this.requestJson<TradeDetail>(`/trades/${positionId}/risk`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
     });
   }
 

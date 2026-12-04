@@ -78,20 +78,31 @@ async function waitForBackendHealth(port, token) {
 async function startBackend() {
     const port = await findFreePort();
     const token = node_crypto_1.default.randomBytes(32).toString("hex");
-    // dist-electron/main.js -> frontend/ -> racine du projet
-    const repoRoot = node_path_1.default.resolve(__dirname, "..", "..");
-    const pythonExe = node_path_1.default.join(repoRoot, ".venv", "Scripts", "python.exe");
-    const backendEntry = node_path_1.default.join(repoRoot, "backend", "app", "main.py");
-    const backendRoot = node_path_1.default.join(repoRoot, "backend");
-    backendProcess = (0, node_child_process_1.spawn)(pythonExe, [backendEntry, "--port", String(port), "--token", token], {
-        cwd: backendRoot,
-        windowsHide: true,
-        stdio: ["ignore", "pipe", "pipe"],
-        env: {
-            ...process.env,
-            PYTHONPATH: backendRoot,
-        },
-    });
+    if (electron_1.app.isPackaged) {
+        const backendDir = node_path_1.default.join(process.resourcesPath, "backend");
+        const backendExe = node_path_1.default.join(backendDir, "mt5dash-backend.exe");
+        backendProcess = (0, node_child_process_1.spawn)(backendExe, ["--port", String(port), "--token", token], {
+            cwd: backendDir,
+            windowsHide: true,
+            stdio: ["ignore", "pipe", "pipe"],
+        });
+    }
+    else {
+        // dist-electron/main.js -> frontend/ -> racine du projet
+        const repoRoot = node_path_1.default.resolve(__dirname, "..", "..");
+        const pythonExe = node_path_1.default.join(repoRoot, ".venv", "Scripts", "python.exe");
+        const backendEntry = node_path_1.default.join(repoRoot, "backend", "app", "main.py");
+        const backendRoot = node_path_1.default.join(repoRoot, "backend");
+        backendProcess = (0, node_child_process_1.spawn)(pythonExe, [backendEntry, "--port", String(port), "--token", token], {
+            cwd: backendRoot,
+            windowsHide: true,
+            stdio: ["ignore", "pipe", "pipe"],
+            env: {
+                ...process.env,
+                PYTHONPATH: backendRoot,
+            },
+        });
+    }
     backendProcess.stderr?.on("data", (chunk) => {
         const line = chunk.toString("utf-8").trim();
         if (line) {

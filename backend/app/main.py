@@ -6,6 +6,8 @@ import argparse
 import logging
 import os
 import secrets
+import sys
+import threading
 from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
@@ -14,6 +16,7 @@ from typing import Annotated
 
 import uvicorn
 from fastapi import FastAPI, File, Form, HTTPException, Request, Response, UploadFile, status
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, Field
 
@@ -57,6 +60,14 @@ class TradeNotesUpdate(BaseModel):
     tags: list[str] = Field(default_factory=list)
 
 
+class TradeRiskUpdate(BaseModel):
+    """Corps de requête pour la mise à jour des paramètres de risque (R:R)."""
+
+    initial_sl: float | None = None
+    take_profit: float | None = None
+    risk_amount: float | None = None
+
+
 def _validate_date_range(from_dt: datetime | None, to_dt: datetime | None) -> None:
     if from_dt is not None and to_dt is not None and from_dt > to_dt:
         raise HTTPException(
@@ -91,10 +102,23 @@ def create_app(
     @asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
         store.initialize()
-        try:
-            sync_trades(source, store)
-        except DataSourceUnavailableError:
-            logger.info("Synchronisation initiale ignorée : terminal MT5 non connecté.")
+
+        def _initial_sync() -> None:
+            try:
+                sync_trades(source, store)
+            except DataSourceUnavailableError:
+                logger.info(
+                    "Synchronisation initiale ignorée : terminal MT5 non connecté."
+                )
+
+        if isinstance(source, MT5Source):
+            threading.Thread(
+                target=_initial_sync,
+                name="mt5dash-initial-sync",
+                daemon=True,
+            ).start()
+        else:
+            _initial_sync()
         yield
         if isinstance(source, MT5Source):
             source.shutdown()
@@ -135,6 +159,14 @@ def create_app(
             )
 
         return await call_next(request)
+
+    application.add_middleware(
+        CORSMiddleware,
+        allow_origins=["null"],
+        allow_origin_regex=r"^http://127\.0\.0\.1(:\d+)?$",
+        allow_methods=["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
+        allow_headers=["Authorization", "Content-Type"],
+    )
 
     @application.exception_handler(DataSourceUnavailableError)
     async def data_source_unavailable_handler(
@@ -216,6 +248,31 @@ def create_app(
             position_id=position_id,
             notes=payload.notes,
             tags=payload.tags,
+        )
+        if updated is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"Trade {position_id} introuvable.",
+            )
+        return updated
+
+    @application.patch("/trades/{position_id}/risk", response_model=TradeDetail)
+    def patch_trade_risk(
+        position_id: int,
+        payload: TradeRiskUpdate,
+    ) -> TradeDetail:
+        """Met à jour SL initial, TP et/ou risque en devise puis recalcule R:R et R réalisé."""
+        if payload.risk_amount is not None and payload.risk_amount < 0.0:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Le montant de risque (risk_amount) doit être positif.",
+            )
+        updated = store.update_trade_risk(
+            position_id=position_id,
+            initial_sl=payload.initial_sl,
+            take_profit=payload.take_profit,
+            risk_amount=payload.risk_amount,
+            fields_set=set(payload.model_fields_set),
         )
         if updated is None:
             raise HTTPException(
@@ -346,10 +403,22 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
 
 def main(argv: Sequence[str] | None = None) -> None:
     """Lance le serveur uvicorn uniquement sur 127.0.0.1."""
+    # Sous PyInstaller --noconsole, sys.stdout/sys.stderr peuvent être None
+    if sys.stdout is None:
+        sys.stdout = open(os.devnull, "w", encoding="utf-8")  # noqa: SIM115
+    if sys.stderr is None:
+        sys.stderr = open(os.devnull, "w", encoding="utf-8")  # noqa: SIM115
+
     args = parse_args(argv)
     token: str = args.token or secrets.token_urlsafe(32)
     application = create_app(token=token)
-    uvicorn.run(application, host=DEFAULT_HOST, port=args.port)
+    uvicorn.run(
+        application,
+        host=DEFAULT_HOST,
+        port=args.port,
+        log_config=None,
+        use_colors=False,
+    )
 
 
 if __name__ == "__main__":

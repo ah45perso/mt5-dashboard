@@ -3,6 +3,7 @@ import { Responsive, WidthProvider, type Layouts } from "react-grid-layout";
 import {
   AlertTriangle,
   BarChart3,
+  Gauge,
   Scale,
   Target,
   TrendingDown,
@@ -174,10 +175,22 @@ export function App() {
     setTrades((prev) =>
       prev.map((t) =>
         t.position_id === updated.position_id
-          ? { ...t, notes: updated.notes, tags: updated.tags }
+          ? {
+              ...t,
+              notes: updated.notes,
+              tags: updated.tags,
+              initial_sl: updated.initial_sl,
+              take_profit: updated.take_profit,
+              risk_amount: updated.risk_amount,
+              planned_rr: updated.planned_rr,
+              realized_r: updated.realized_r,
+            }
           : t
       )
     );
+    if (api) {
+      void refreshTradesAndStats(api, filters);
+    }
   };
 
   const availableSymbols = useMemo(
@@ -215,6 +228,19 @@ export function App() {
       : stats.profit_factor === null
         ? "∞"
         : stats.profit_factor.toFixed(2);
+
+  const formatRValue = (val: number): string =>
+    `${val > 0 ? "+" : ""}${val.toFixed(2)}R`;
+
+  const rMultipleValue =
+    stats === null || stats.avg_realized_r === null
+      ? "—"
+      : `${formatRValue(stats.avg_realized_r)} / ${formatRValue(stats.total_r)}`;
+
+  const plannedRrSubtext =
+    stats?.avg_planned_rr !== null && stats?.avg_planned_rr !== undefined
+      ? `R:R prévu moy. : 1:${stats.avg_planned_rr.toFixed(2)}`
+      : "R:R prévu moy. : —";
 
   return (
     <div className="flex min-h-full flex-col bg-terminal-bg text-terminal-text">
@@ -280,6 +306,23 @@ export function App() {
                     : "loss"
               }
               icon={<Scale className="h-4 w-4" />}
+              editMode={editMode}
+            />
+          </div>
+
+          <div key="kpi-r-multiple">
+            <KpiCard
+              label="R-Multiple moy. / Total R"
+              value={rMultipleValue}
+              subtext={plannedRrSubtext}
+              tone={
+                stats?.avg_realized_r === null || stats?.avg_realized_r === undefined
+                  ? "neutral"
+                  : stats.total_r >= 0
+                    ? "profit"
+                    : "loss"
+              }
+              icon={<Gauge className="h-4 w-4" />}
               editMode={editMode}
             />
           </div>
