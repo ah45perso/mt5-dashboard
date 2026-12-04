@@ -35,7 +35,8 @@ class UnavailableDataSource(DataSource):
 
 
 @pytest.fixture
-def client() -> TestClient:
+def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> TestClient:
+    monkeypatch.setenv("MT5DASH_DATA_DIR", str(tmp_path))
     app = create_app(token=TEST_TOKEN, data_source=UnavailableDataSource())
     return TestClient(app)
 

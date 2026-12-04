@@ -3,16 +3,19 @@
 from __future__ import annotations
 
 import argparse
+import logging
 import os
 import secrets
 from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import Annotated
 
 import uvicorn
-from fastapi import FastAPI, HTTPException, Request, Response, status
-from fastapi.responses import JSONResponse
-from pydantic import BaseModel
+from fastapi import FastAPI, File, Form, HTTPException, Request, Response, UploadFile, status
+from fastapi.responses import FileResponse, JSONResponse
+from pydantic import BaseModel, Field
 
 from app.sources.base import (
     AccountInfo,
@@ -22,6 +25,19 @@ from app.sources.base import (
     Position,
 )
 from app.sources.mt5_source import MT5Source
+from app.stats import TradingStats, compute_stats
+from app.storage import (
+    ALLOWED_IMAGE_EXTENSIONS,
+    EXTENSION_TO_MEDIA_TYPE,
+    MAX_SCREENSHOT_BYTES,
+    ScreenshotRecord,
+    Storage,
+    TradeDetail,
+    TradeRecord,
+)
+from app.sync import SyncResult, sync_trades
+
+logger = logging.getLogger(__name__)
 
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 8765
@@ -34,23 +50,58 @@ class HealthResponse(BaseModel):
     status: str
 
 
+class TradeNotesUpdate(BaseModel):
+    """Corps de requête pour la mise à jour des notes et tags d'un trade."""
+
+    notes: str = ""
+    tags: list[str] = Field(default_factory=list)
+
+
+def _validate_date_range(from_dt: datetime | None, to_dt: datetime | None) -> None:
+    if from_dt is not None and to_dt is not None and from_dt > to_dt:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Le paramètre from_dt doit être antérieur ou égal à to_dt.",
+        )
+
+
+def _resolve_upload_extension(upload: UploadFile) -> str | None:
+    content_type = (upload.content_type or "").lower().split(";")[0].strip()
+    if content_type in ALLOWED_IMAGE_EXTENSIONS:
+        return ALLOWED_IMAGE_EXTENSIONS[content_type]
+
+    if upload.filename:
+        suffix = Path(upload.filename).suffix.lower().lstrip(".")
+        if suffix in EXTENSION_TO_MEDIA_TYPE:
+            return "jpg" if suffix == "jpeg" else suffix
+
+    return None
+
+
 def create_app(
     token: str | None = None,
     data_source: DataSource | None = None,
+    storage: Storage | None = None,
 ) -> FastAPI:
     """Construit et configure l'application FastAPI MT5Dash."""
     expected_token = token if token is not None else os.environ.get("MT5DASH_TOKEN", "")
     source: DataSource = data_source if data_source is not None else MT5Source()
+    store: Storage = storage if storage is not None else Storage()
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
+        store.initialize()
+        try:
+            sync_trades(source, store)
+        except DataSourceUnavailableError:
+            logger.info("Synchronisation initiale ignorée : terminal MT5 non connecté.")
         yield
         if isinstance(source, MT5Source):
             source.shutdown()
 
     application = FastAPI(
         title="MT5Dash Local Backend",
-        version="0.1.0",
+        version="0.2.0",
         telemetry={"tracing": False, "metrics": False, "logs": False},
         docs_url=None,
         redoc_url=None,
@@ -122,12 +173,149 @@ def create_app(
             if from_dt is not None
             else end - timedelta(days=DEFAULT_DEALS_LOOKBACK_DAYS)
         )
-        if start > end:
+        _validate_date_range(start, end)
+        return source.get_closed_deals(start, end)
+
+    @application.post("/trades/sync", response_model=SyncResult)
+    def post_trades_sync(
+        from_dt: datetime | None = None,
+        to_dt: datetime | None = None,
+    ) -> SyncResult:
+        """Synchronise les deals MT5 vers SQLite en conservant notes, tags et captures."""
+        _validate_date_range(from_dt, to_dt)
+        return sync_trades(source, store, from_dt=from_dt, to_dt=to_dt)
+
+    @application.get("/trades", response_model=list[TradeRecord])
+    def list_trades(
+        symbol: str | None = None,
+        from_dt: datetime | None = None,
+        to_dt: datetime | None = None,
+    ) -> list[TradeRecord]:
+        """Retourne la liste des trades fermés enregistrés dans SQLite."""
+        _validate_date_range(from_dt, to_dt)
+        return store.list_trades(symbol=symbol, from_dt=from_dt, to_dt=to_dt)
+
+    @application.get("/trades/{position_id}", response_model=TradeDetail)
+    def get_trade_detail(position_id: int) -> TradeDetail:
+        """Retourne le détail d'un trade avec ses notes, tags et captures."""
+        trade = store.get_trade(position_id)
+        if trade is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"Trade {position_id} introuvable.",
+            )
+        return trade
+
+    @application.patch("/trades/{position_id}/notes", response_model=TradeDetail)
+    def patch_trade_notes(
+        position_id: int,
+        payload: TradeNotesUpdate,
+    ) -> TradeDetail:
+        """Met à jour les notes et les tags d'un trade."""
+        updated = store.update_trade_notes(
+            position_id=position_id,
+            notes=payload.notes,
+            tags=payload.tags,
+        )
+        if updated is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"Trade {position_id} introuvable.",
+            )
+        return updated
+
+    @application.post(
+        "/trades/{position_id}/screenshots",
+        response_model=ScreenshotRecord,
+        status_code=status.HTTP_201_CREATED,
+    )
+    async def upload_trade_screenshot(
+        position_id: int,
+        file: Annotated[UploadFile, File(...)],
+        caption: Annotated[str, Form()] = "",
+    ) -> ScreenshotRecord:
+        """Enregistre une capture d'écran (PNG/JPG/WEBP, max 15 Mo) pour un trade."""
+        if not store.trade_exists(position_id):
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"Trade {position_id} introuvable.",
+            )
+
+        ext = _resolve_upload_extension(file)
+        if ext is None:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Le paramètre from_dt doit être antérieur ou égal à to_dt.",
+                detail="Format d'image non supporté. Formats acceptés : PNG, JPG, WEBP.",
             )
-        return source.get_closed_deals(start, end)
+
+        content = await file.read(MAX_SCREENSHOT_BYTES + 1)
+        if not content:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Le fichier image est vide.",
+            )
+        if len(content) > MAX_SCREENSHOT_BYTES:
+            raise HTTPException(
+                status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+                detail="La taille maximale d'une capture d'écran est de 15 Mo.",
+            )
+
+        return store.save_screenshot(
+            position_id=position_id,
+            content=content,
+            extension=ext,
+            caption=caption,
+        )
+
+    @application.get("/screenshots/{screenshot_id}")
+    def get_screenshot(screenshot_id: str) -> FileResponse:
+        """Renvoie le fichier image local correspondant à une capture."""
+        found = store.get_screenshot(screenshot_id)
+        if found is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Capture d'écran introuvable.",
+            )
+
+        record, file_path = found
+        if not file_path.is_file():
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Fichier de capture introuvable sur le disque.",
+            )
+
+        suffix = file_path.suffix.lower().lstrip(".")
+        media_type = EXTENSION_TO_MEDIA_TYPE.get(suffix, "application/octet-stream")
+        return FileResponse(
+            path=file_path,
+            media_type=media_type,
+            filename=record.filename,
+        )
+
+    @application.delete(
+        "/screenshots/{screenshot_id}",
+        status_code=status.HTTP_204_NO_CONTENT,
+    )
+    def delete_screenshot(screenshot_id: str) -> Response:
+        """Supprime une capture d'écran de SQLite et du disque."""
+        deleted = store.delete_screenshot(screenshot_id)
+        if not deleted:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Capture d'écran introuvable.",
+            )
+        return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+    @application.get("/stats", response_model=TradingStats)
+    def get_stats(
+        symbol: str | None = None,
+        from_dt: datetime | None = None,
+        to_dt: datetime | None = None,
+    ) -> TradingStats:
+        """Calcule les statistiques de trading sur les trades fermés filtrés."""
+        _validate_date_range(from_dt, to_dt)
+        trades = store.list_trades(symbol=symbol, from_dt=from_dt, to_dt=to_dt)
+        return compute_stats(trades)
 
     return application
 
@@ -163,8 +351,6 @@ def main(argv: Sequence[str] | None = None) -> None:
     application = create_app(token=token)
     uvicorn.run(application, host=DEFAULT_HOST, port=args.port)
 
-
-app = create_app()
 
 if __name__ == "__main__":
     main()

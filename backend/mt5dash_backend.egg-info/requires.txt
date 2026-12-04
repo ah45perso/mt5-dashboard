@@ -2,6 +2,7 @@ fastapi>=0.115.0
 uvicorn>=0.32.0
 MetaTrader5>=5.0.45
 pydantic>=2.9.0
+python-multipart>=0.0.12
 
 [dev]
 pytest>=8.3.0
