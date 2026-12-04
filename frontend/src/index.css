@@ -1,0 +1,47 @@
+@import "react-grid-layout/css/styles.css";
+@import "react-resizable/css/styles.css";
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+    background-color: #0b0f17;
+    color: #e5ecf6;
+  }
+}
+
+/* Scrollbars discrètes orientées terminal de trading */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: #0b0f17;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #243047;
+  border-radius: 4px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #364769;
+}
+
+/* Style du placeholder et des poignées react-grid-layout */
+.react-grid-item.react-grid-placeholder {
+  background: rgba(56, 189, 248, 0.14) !important;
+  border: 1px dashed rgba(56, 189, 248, 0.65) !important;
+  border-radius: 0.75rem;
+}
+
+.react-resizable-handle::after {
+  border-right-color: rgba(142, 160, 189, 0.6) !important;
+  border-bottom-color: rgba(142, 160, 189, 0.6) !important;
+}

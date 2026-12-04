@@ -1,0 +1,365 @@
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { Responsive, WidthProvider, type Layouts } from "react-grid-layout";
+import {
+  AlertTriangle,
+  BarChart3,
+  Scale,
+  Target,
+  TrendingDown,
+  TrendingUp,
+} from "lucide-react";
+import { ApiError, createApiClientFromBridge, type MT5DashApiClient } from "./api";
+import { BySymbolWidget, EquityCurveWidget } from "./components/ChartsWidgets";
+import { KpiCard } from "./components/KpiCard";
+import { LivePositionsWidget } from "./components/LivePositionsWidget";
+import { TopBar } from "./components/TopBar";
+import { TradeInspectorDrawer } from "./components/TradeInspectorDrawer";
+import { TradesHistoryWidget } from "./components/TradesHistoryWidget";
+import { formatCurrency, formatPercent } from "./format";
+import { loadSavedLayouts, resetSavedLayouts, saveLayouts } from "./layout";
+import type {
+  AccountInfo,
+  Position,
+  TradeDetail,
+  TradeFilters,
+  TradeRecord,
+  TradingStats,
+} from "./types";
+
+const ResponsiveGridLayout = WidthProvider(Responsive);
+
+const INITIAL_FILTERS: TradeFilters = {
+  symbol: "ALL",
+  fromDate: "",
+  toDate: "",
+};
+
+export function App() {
+  const [api, setApi] = useState<MT5DashApiClient | null>(null);
+  const [bootError, setBootError] = useState<string | null>(null);
+
+  const [mt5Connected, setMt5Connected] = useState(false);
+  const [account, setAccount] = useState<AccountInfo | null>(null);
+  const [positions, setPositions] = useState<Position[]>([]);
+  const [trades, setTrades] = useState<TradeRecord[]>([]);
+  const [stats, setStats] = useState<TradingStats | null>(null);
+
+  const [filters, setFilters] = useState<TradeFilters>(INITIAL_FILTERS);
+  const [syncing, setSyncing] = useState(false);
+  const [syncMessage, setSyncMessage] = useState<string | null>(null);
+
+  const [editMode, setEditMode] = useState(false);
+  const [layouts, setLayouts] = useState<Layouts>(() => loadSavedLayouts());
+  const [selectedPositionId, setSelectedPositionId] = useState<number | null>(null);
+
+  // Initialisation du client API via le bridge Electron
+  useEffect(() => {
+    let cancelled = false;
+    createApiClientFromBridge()
+      .then((client) => {
+        if (!cancelled) {
+          setApi(client);
+        }
+      })
+      .catch((err: unknown) => {
+        if (!cancelled) {
+          setBootError(
+            err instanceof Error ? err.message : "Erreur de connexion au backend."
+          );
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // Chargement des trades fermés et des statistiques
+  const refreshTradesAndStats = useCallback(
+    async (client: MT5DashApiClient, activeFilters: TradeFilters) => {
+      try {
+        const [nextTrades, nextStats] = await Promise.all([
+          client.getTrades(activeFilters),
+          client.getStats(activeFilters),
+        ]);
+        setTrades(nextTrades);
+        setStats(nextStats);
+      } catch (err: unknown) {
+        if (err instanceof ApiError) {
+          setSyncMessage(err.message);
+        }
+      }
+    },
+    []
+  );
+
+  useEffect(() => {
+    if (!api) {
+      return;
+    }
+    void refreshTradesAndStats(api, filters);
+  }, [api, filters, refreshTradesAndStats]);
+
+  // Rafraîchissement en direct du compte et des positions toutes les 3 secondes
+  useEffect(() => {
+    if (!api) {
+      return;
+    }
+
+    let cancelled = false;
+    const pollLive = async () => {
+      try {
+        const [acc, pos] = await Promise.all([
+          api.getAccount(),
+          api.getPositions(),
+        ]);
+        if (!cancelled) {
+          setAccount(acc);
+          setPositions(pos);
+          setMt5Connected(true);
+        }
+      } catch (err: unknown) {
+        if (!cancelled) {
+          if (err instanceof ApiError && err.status === 503) {
+            setMt5Connected(false);
+            setAccount(null);
+            setPositions([]);
+          }
+        }
+      }
+    };
+
+    void pollLive();
+    const timer = window.setInterval(() => {
+      void pollLive();
+    }, 3000);
+
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [api]);
+
+  const handleSync = async () => {
+    if (!api) {
+      return;
+    }
+    setSyncing(true);
+    setSyncMessage(null);
+    try {
+      const result = await api.syncTrades();
+      await refreshTradesAndStats(api, filters);
+      setMt5Connected(true);
+      setSyncMessage(
+        `Synchronisation terminée : ${result.trades_synced} trade(s) mis à jour (${result.deals_fetched} deals lus).`
+      );
+    } catch (err: unknown) {
+      setSyncMessage(
+        err instanceof Error ? err.message : "Erreur de synchronisation MT5."
+      );
+    } finally {
+      setSyncing(false);
+    }
+  };
+
+  const handleLayoutChange = (_current: unknown, allLayouts: Layouts) => {
+    setLayouts(allLayouts);
+    saveLayouts(allLayouts);
+  };
+
+  const handleResetLayout = () => {
+    setLayouts(resetSavedLayouts());
+  };
+
+  const handleTradeUpdated = (updated: TradeDetail) => {
+    setTrades((prev) =>
+      prev.map((t) =>
+        t.position_id === updated.position_id
+          ? { ...t, notes: updated.notes, tags: updated.tags }
+          : t
+      )
+    );
+  };
+
+  const availableSymbols = useMemo(
+    () => Array.from(new Set(trades.map((t) => t.symbol))).sort(),
+    [trades]
+  );
+
+  const currency = account?.currency ?? "USD";
+
+  if (bootError) {
+    return (
+      <div className="flex h-full items-center justify-center p-6">
+        <div className="max-w-md rounded-xl border border-loss/50 bg-terminal-panel p-6 text-center">
+          <AlertTriangle className="mx-auto h-8 w-8 text-loss" />
+          <h1 className="mt-3 text-base font-bold text-terminal-text">
+            Backend local indisponible
+          </h1>
+          <p className="mt-2 text-xs text-terminal-muted">{bootError}</p>
+        </div>
+      </div>
+    );
+  }
+
+  if (!api) {
+    return (
+      <div className="flex h-full items-center justify-center text-sm text-terminal-muted">
+        Connexion au backend local sécurisé...
+      </div>
+    );
+  }
+
+  const profitFactorDisplay =
+    stats === null
+      ? "—"
+      : stats.profit_factor === null
+        ? "∞"
+        : stats.profit_factor.toFixed(2);
+
+  return (
+    <div className="flex min-h-full flex-col bg-terminal-bg text-terminal-text">
+      <TopBar
+        mt5Connected={mt5Connected}
+        account={account}
+        availableSymbols={availableSymbols}
+        filters={filters}
+        onFiltersChange={setFilters}
+        syncing={syncing}
+        syncMessage={syncMessage}
+        onSync={() => void handleSync()}
+        editMode={editMode}
+        onToggleEditMode={() => setEditMode((prev) => !prev)}
+        onResetLayout={handleResetLayout}
+      />
+
+      <main className="flex-1 p-3">
+        <ResponsiveGridLayout
+          className="layout"
+          layouts={layouts}
+          breakpoints={{ lg: 1200, md: 900, sm: 600 }}
+          cols={{ lg: 12, md: 10, sm: 6 }}
+          rowHeight={48}
+          margin={[12, 12]}
+          isDraggable={editMode}
+          isResizable={editMode}
+          draggableHandle=".widget-drag-handle"
+          onLayoutChange={handleLayoutChange}
+        >
+          <div key="kpi-net-pnl">
+            <KpiCard
+              label="Net PnL"
+              value={formatCurrency(stats?.net_pnl ?? 0, currency, true)}
+              subtext={`${stats?.total_trades ?? 0} trade(s) clôturé(s)`}
+              tone={(stats?.net_pnl ?? 0) >= 0 ? "profit" : "loss"}
+              icon={<TrendingUp className="h-4 w-4" />}
+              editMode={editMode}
+            />
+          </div>
+
+          <div key="kpi-win-rate">
+            <KpiCard
+              label="Win Rate"
+              value={formatPercent(stats?.win_rate ?? 0)}
+              subtext={`Best: ${formatCurrency(stats?.best_trade ?? 0, currency, true)}`}
+              tone={(stats?.win_rate ?? 0) >= 50 ? "profit" : "neutral"}
+              icon={<Target className="h-4 w-4" />}
+              editMode={editMode}
+            />
+          </div>
+
+          <div key="kpi-profit-factor">
+            <KpiCard
+              label="Profit Factor"
+              value={profitFactorDisplay}
+              subtext={`Brut +${(stats?.gross_profit ?? 0).toFixed(0)} / ${(stats?.gross_loss ?? 0).toFixed(0)}`}
+              tone={
+                stats?.profit_factor === null || (stats?.profit_factor ?? 0) >= 1.5
+                  ? "profit"
+                  : (stats?.profit_factor ?? 0) >= 1
+                    ? "accent"
+                    : "loss"
+              }
+              icon={<Scale className="h-4 w-4" />}
+              editMode={editMode}
+            />
+          </div>
+
+          <div key="kpi-expectancy">
+            <KpiCard
+              label="Expectancy"
+              value={formatCurrency(stats?.expectancy ?? 0, currency, true)}
+              subtext="Espérance moyenne / trade"
+              tone={(stats?.expectancy ?? 0) >= 0 ? "profit" : "loss"}
+              icon={<BarChart3 className="h-4 w-4" />}
+              editMode={editMode}
+            />
+          </div>
+
+          <div key="kpi-max-dd">
+            <KpiCard
+              label="Max Drawdown"
+              value={formatCurrency(-(stats?.max_drawdown ?? 0), currency)}
+              subtext={`${formatPercent(stats?.max_drawdown_pct ?? 0)} du pic`}
+              tone={(stats?.max_drawdown ?? 0) > 0 ? "loss" : "neutral"}
+              icon={<TrendingDown className="h-4 w-4" />}
+              editMode={editMode}
+            />
+          </div>
+
+          <div key="kpi-avg-win-loss">
+            <KpiCard
+              label="Gain / Perte moy."
+              value={`+${(stats?.avg_win ?? 0).toFixed(2)} / ${(stats?.avg_loss ?? 0).toFixed(2)}`}
+              subtext={`Pire trade: ${formatCurrency(stats?.worst_trade ?? 0, currency, true)}`}
+              tone="accent"
+              editMode={editMode}
+            />
+          </div>
+
+          <div key="chart-equity">
+            <EquityCurveWidget
+              points={stats?.equity_curve ?? []}
+              currency={currency}
+              editMode={editMode}
+            />
+          </div>
+
+          <div key="chart-by-symbol">
+            <BySymbolWidget
+              bySymbol={stats?.by_symbol ?? {}}
+              currency={currency}
+              editMode={editMode}
+            />
+          </div>
+
+          <div key="live-positions">
+            <LivePositionsWidget
+              positions={positions}
+              mt5Connected={mt5Connected}
+              currency={currency}
+              editMode={editMode}
+            />
+          </div>
+
+          <div key="trades-history">
+            <TradesHistoryWidget
+              trades={trades}
+              currency={currency}
+              selectedPositionId={selectedPositionId}
+              onSelectTrade={(posId) => setSelectedPositionId(posId)}
+              editMode={editMode}
+            />
+          </div>
+        </ResponsiveGridLayout>
+      </main>
+
+      <TradeInspectorDrawer
+        api={api}
+        positionId={selectedPositionId}
+        currency={currency}
+        onClose={() => setSelectedPositionId(null)}
+        onTradeUpdated={handleTradeUpdated}
+      />
+    </div>
+  );
+}
