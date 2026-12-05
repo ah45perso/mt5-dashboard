@@ -13,6 +13,7 @@ export interface MT5DashBridge {
   selectWallpaper: () => Promise<WallpaperResult | null>;
   getWallpaper: () => Promise<WallpaperResult | null>;
   clearWallpaper: () => Promise<void>;
+  openMt5DownloadPage: () => Promise<void>;
 }
 
 declare global {
@@ -23,6 +24,7 @@ declare global {
 
 export interface ConnectionStatus {
   connected: boolean;
+  terminal_installed: boolean;
   terminal_running: boolean;
   company: string;
   terminal_name: string;

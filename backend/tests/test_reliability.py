@@ -161,11 +161,13 @@ def test_mt5_source_auto_reconnect_after_ipc_drop(
     source = MT5Source()
     first = source.get_connection_status()
     assert first.connected is False
+    assert first.terminal_installed is False
     assert first.last_error is not None
 
     # Le terminal MT5 est maintenant ouvert -> reconnect() force une reconnexion immédiate
     state["connected"] = True
     second = source.reconnect()
     assert second.connected is True
+    assert second.terminal_installed is True
     assert second.company == "MetaQuotes"
     assert state["init_calls"] >= 2

@@ -17,3 +17,6 @@ build/
 *.log
 
 GEMINI.md
+
+!frontend/build/
+!frontend/build/installer.nsh

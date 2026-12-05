@@ -18,6 +18,7 @@ class ConnectionStatus(BaseModel):
     model_config = ConfigDict(frozen=True)
 
     connected: bool
+    terminal_installed: bool = True
     terminal_running: bool = False
     company: str = ""
     terminal_name: str = ""

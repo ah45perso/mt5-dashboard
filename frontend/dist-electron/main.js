@@ -31,6 +31,7 @@ const HOSTILE_PYTHON_ENV_KEYS = [
 ];
 const HOST = "127.0.0.1";
 const DEV_SERVER_URL = process.env.VITE_DEV_SERVER_URL ?? "http://127.0.0.1:5173";
+const MT5_OFFICIAL_DOWNLOAD_URL = "https://www.metatrader5.com/fr/download";
 const HEALTH_TIMEOUT_MS = 15_000;
 const HEALTH_POLL_MS = 200;
 const MAX_WATCHDOG_RESTARTS_PER_MIN = 5;
@@ -327,6 +328,9 @@ electron_1.ipcMain.handle("mt5dash:get-backend-config", () => {
         throw new Error("Configuration du backend local indisponible.");
     }
     return backendConfig;
+});
+electron_1.ipcMain.handle("mt5dash:open-mt5-download", async () => {
+    await electron_1.shell.openExternal(MT5_OFFICIAL_DOWNLOAD_URL);
 });
 async function clearStoredWallpapers() {
     const userDataDir = electron_1.app.getPath("userData");

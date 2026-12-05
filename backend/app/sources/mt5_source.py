@@ -190,6 +190,7 @@ class MT5Source(DataSource):
                 self._try_initialize_unlocked(force_reset=False)
                 return ConnectionStatus(
                     connected=True,
+                    terminal_installed=True,
                     terminal_running=True,
                     company=self._company,
                     terminal_name=self._terminal_name,
@@ -200,13 +201,23 @@ class MT5Source(DataSource):
                 )
             except DataSourceUnavailableError as exc:
                 terminal = mt5.terminal_info() if self._initialized else None
+                installed = (
+                    terminal is not None
+                    or bool(self._detected_path)
+                    or bool(discover_mt5_terminal_paths())
+                )
                 return ConnectionStatus(
                     connected=False,
+                    terminal_installed=installed,
                     terminal_running=terminal is not None,
                     company=self._company,
                     terminal_name=self._terminal_name,
                     terminal_path=self._detected_path,
-                    last_error=str(exc),
+                    last_error=(
+                        "MetaTrader 5 ne semble pas installé sur cet ordinateur."
+                        if not installed
+                        else str(exc)
+                    ),
                     last_connected_at=self._last_connected_at,
                     reconnect_attempts=self._reconnect_attempts,
                 )
@@ -219,6 +230,7 @@ class MT5Source(DataSource):
                 self._try_initialize_unlocked(force_reset=True)
                 return ConnectionStatus(
                     connected=True,
+                    terminal_installed=True,
                     terminal_running=True,
                     company=self._company,
                     terminal_name=self._terminal_name,
@@ -229,13 +241,23 @@ class MT5Source(DataSource):
                 )
             except DataSourceUnavailableError as exc:
                 terminal = mt5.terminal_info() if self._initialized else None
+                installed = (
+                    terminal is not None
+                    or bool(self._detected_path)
+                    or bool(discover_mt5_terminal_paths())
+                )
                 return ConnectionStatus(
                     connected=False,
+                    terminal_installed=installed,
                     terminal_running=terminal is not None,
                     company=self._company,
                     terminal_name=self._terminal_name,
                     terminal_path=self._detected_path,
-                    last_error=str(exc),
+                    last_error=(
+                        "MetaTrader 5 ne semble pas installé sur cet ordinateur."
+                        if not installed
+                        else str(exc)
+                    ),
                     last_connected_at=self._last_connected_at,
                     reconnect_attempts=self._reconnect_attempts,
                 )

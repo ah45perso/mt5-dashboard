@@ -10,11 +10,14 @@ import { Responsive, WidthProvider, type Layouts } from "react-grid-layout";
 import {
   AlertTriangle,
   BarChart3,
+  ExternalLink,
   Gauge,
+  PlugZap,
   Scale,
   Target,
   TrendingDown,
   TrendingUp,
+  X,
 } from "lucide-react";
 import { ApiError, createApiClientFromBridge, type MT5DashApiClient } from "./api";
 import { BySymbolWidget, EquityCurveWidget } from "./components/ChartsWidgets";
@@ -52,6 +55,8 @@ export function App() {
   const [bootError, setBootError] = useState<string | null>(null);
 
   const [mt5Connected, setMt5Connected] = useState(false);
+  const [mt5Installed, setMt5Installed] = useState(true);
+  const [dismissedInstallBanner, setDismissedInstallBanner] = useState(false);
   const [mt5StatusDetail, setMt5StatusDetail] = useState<string | null>(null);
   const [reconnecting, setReconnecting] = useState(false);
   const [account, setAccount] = useState<AccountInfo | null>(null);
@@ -144,6 +149,7 @@ export function App() {
           setAccount(acc);
           setPositions(pos);
           setMt5Connected(true);
+          setMt5Installed(true);
           setMt5StatusDetail(`Connecté à ${acc.server} (${acc.name})`);
 
           if (justConnected) {
@@ -166,10 +172,22 @@ export function App() {
           setMt5Connected(false);
           setAccount(null);
           setPositions([]);
-          if (err instanceof ApiError) {
-            setMt5StatusDetail(err.message);
-          } else {
-            setMt5StatusDetail("Connexion au backend local en cours de rétablissement...");
+          try {
+            const status = await api.getMt5Status();
+            if (!cancelled) {
+              setMt5Installed(status.terminal_installed);
+              setMt5StatusDetail(status.last_error);
+            }
+          } catch {
+            if (!cancelled) {
+              if (err instanceof ApiError) {
+                setMt5StatusDetail(err.message);
+              } else {
+                setMt5StatusDetail(
+                  "Connexion au backend local en cours de rétablissement..."
+                );
+              }
+            }
           }
         }
       } finally {
@@ -206,6 +224,7 @@ export function App() {
         setAccount(acc);
         setPositions(pos);
         setMt5Connected(true);
+        setMt5Installed(true);
         setMt5StatusDetail(`Connecté à ${acc.server} (${acc.name})`);
         await refreshTradesAndStats(api, filters);
         setSyncMessage(
@@ -213,6 +232,7 @@ export function App() {
         );
       } else {
         setMt5Connected(false);
+        setMt5Installed(status.terminal_installed);
         setMt5StatusDetail(status.last_error ?? "Terminal MT5 introuvable ou déconnecté.");
         setSyncMessage(
           status.last_error ?? "Impossible de joindre MetaTrader 5. Vérifiez que le terminal est ouvert."
@@ -376,6 +396,54 @@ export function App() {
               onResetLayout={handleResetLayout}
               onOpenStudio={() => setStudioOpen(true)}
             />
+
+            {!mt5Connected && !mt5Installed && !dismissedInstallBanner && (
+              <div className="px-3 pt-2.5">
+                <div className="glass-card flex flex-wrap items-center justify-between gap-3 border-amber-400/40 px-4 py-3 text-xs">
+                  <div className="flex items-center gap-3">
+                    <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-amber-400/15 text-amber-400">
+                      <AlertTriangle className="h-4 w-4" />
+                    </div>
+                    <div>
+                      <div className="font-semibold text-terminal-text">
+                        MetaTrader 5 n&apos;est pas détecté sur cet ordinateur
+                      </div>
+                      <p className="text-[11px] text-terminal-muted">
+                        Installez et ouvrez le terminal MetaTrader 5 Windows pour lire vos
+                        statistiques en lecture seule.
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => void window.mt5dash?.openMt5DownloadPage()}
+                      className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-accent px-3 text-xs font-semibold text-slate-950 transition hover:brightness-110"
+                    >
+                      <ExternalLink className="h-3.5 w-3.5" />
+                      Télécharger MetaTrader 5
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void handleReconnectMt5()}
+                      disabled={reconnecting}
+                      className="glass-pill inline-flex h-8 items-center gap-1.5 rounded-lg px-3 text-xs font-medium text-terminal-text transition hover:border-accent/60 hover:text-accent disabled:opacity-50"
+                    >
+                      <PlugZap className="h-3.5 w-3.5" />
+                      {reconnecting ? "Recherche..." : "J'ai installé MT5"}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setDismissedInstallBanner(true)}
+                      aria-label="Fermer l'alerte"
+                      className="rounded-lg p-1.5 text-terminal-muted hover:bg-white/10 hover:text-terminal-text"
+                    >
+                      <X className="h-4 w-4" />
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
 
             <main className="flex-1 p-3">
               <ResponsiveGridLayout

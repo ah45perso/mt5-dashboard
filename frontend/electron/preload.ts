@@ -19,4 +19,6 @@ contextBridge.exposeInMainWorld("mt5dash", {
     ipcRenderer.invoke("mt5dash:get-wallpaper"),
   clearWallpaper: (): Promise<void> =>
     ipcRenderer.invoke("mt5dash:clear-wallpaper"),
+  openMt5DownloadPage: (): Promise<void> =>
+    ipcRenderer.invoke("mt5dash:open-mt5-download"),
 });
