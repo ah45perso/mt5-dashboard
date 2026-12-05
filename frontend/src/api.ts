@@ -1,6 +1,7 @@
 import type {
   AccountInfo,
   BackendConfig,
+  ConnectionStatus,
   Position,
   ScreenshotRecord,
   SyncResult,
@@ -10,6 +11,10 @@ import type {
   TradeRiskUpdate,
   TradingStats,
 } from "./types";
+
+const DEFAULT_TIMEOUT_MS = 10_000;
+const LONG_TIMEOUT_MS = 30_000;
+const RETRY_DELAY_MS = 400;
 
 export class ApiError extends Error {
   public readonly status: number;
@@ -36,6 +41,10 @@ function buildFilterQuery(filters: TradeFilters): string {
   return serialized ? `?${serialized}` : "";
 }
 
+async function sleep(ms: number): Promise<void> {
+  await new Promise((resolve) => window.setTimeout(resolve, ms));
+}
+
 export class MT5DashApiClient {
   private readonly baseUrl: string;
   private readonly token: string;
@@ -51,11 +60,59 @@ export class MT5DashApiClient {
     return headers;
   }
 
-  private async requestJson<T>(path: string, init?: RequestInit): Promise<T> {
-    const response = await fetch(`${this.baseUrl}${path}`, {
+  private async fetchWithTimeout(
+    url: string,
+    init: RequestInit,
+    timeoutMs: number
+  ): Promise<Response> {
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      return await fetch(url, {
+        ...init,
+        signal: controller.signal,
+      });
+    } catch (err: unknown) {
+      if (err instanceof DOMException && err.name === "AbortError") {
+        throw new ApiError(408, "Délai d'attente dépassé sur le backend local.");
+      }
+      throw err;
+    } finally {
+      window.clearTimeout(timer);
+    }
+  }
+
+  private async requestRaw(
+    path: string,
+    init: RequestInit = {},
+    timeoutMs = DEFAULT_TIMEOUT_MS
+  ): Promise<Response> {
+    const method = (init.method ?? "GET").toUpperCase();
+    const canRetry = method === "GET";
+    const url = `${this.baseUrl}${path}`;
+    const requestInit: RequestInit = {
       ...init,
-      headers: this.authHeaders(init?.headers),
-    });
+      headers: this.authHeaders(init.headers),
+    };
+
+    try {
+      return await this.fetchWithTimeout(url, requestInit, timeoutMs);
+    } catch (err: unknown) {
+      // Nouvelle tentative unique sur erreur réseau transitoire (ex. redémarrage watchdog)
+      if (canRetry && !(err instanceof ApiError)) {
+        await sleep(RETRY_DELAY_MS);
+        return this.fetchWithTimeout(url, requestInit, timeoutMs);
+      }
+      throw err;
+    }
+  }
+
+  private async requestJson<T>(
+    path: string,
+    init?: RequestInit,
+    timeoutMs = DEFAULT_TIMEOUT_MS
+  ): Promise<T> {
+    const response = await this.requestRaw(path, init, timeoutMs);
 
     if (!response.ok) {
       let detail = `Erreur HTTP ${response.status}`;
@@ -77,6 +134,18 @@ export class MT5DashApiClient {
     return this.requestJson<{ status: string }>("/health");
   }
 
+  async getMt5Status(): Promise<ConnectionStatus> {
+    return this.requestJson<ConnectionStatus>("/mt5/status");
+  }
+
+  async reconnectMt5(): Promise<ConnectionStatus> {
+    return this.requestJson<ConnectionStatus>(
+      "/mt5/reconnect",
+      { method: "POST" },
+      LONG_TIMEOUT_MS
+    );
+  }
+
   async getAccount(): Promise<AccountInfo> {
     return this.requestJson<AccountInfo>("/account");
   }
@@ -86,7 +155,11 @@ export class MT5DashApiClient {
   }
 
   async syncTrades(): Promise<SyncResult> {
-    return this.requestJson<SyncResult>("/trades/sync", { method: "POST" });
+    return this.requestJson<SyncResult>(
+      "/trades/sync",
+      { method: "POST" },
+      LONG_TIMEOUT_MS
+    );
   }
 
   async getTrades(filters: TradeFilters): Promise<TradeRecord[]> {
@@ -129,16 +202,19 @@ export class MT5DashApiClient {
     form.append("file", file);
     form.append("caption", caption);
 
-    return this.requestJson<ScreenshotRecord>(`/trades/${positionId}/screenshots`, {
-      method: "POST",
-      body: form,
-    });
+    return this.requestJson<ScreenshotRecord>(
+      `/trades/${positionId}/screenshots`,
+      {
+        method: "POST",
+        body: form,
+      },
+      LONG_TIMEOUT_MS
+    );
   }
 
   async fetchScreenshotObjectUrl(screenshotId: string): Promise<string> {
-    const response = await fetch(`${this.baseUrl}/screenshots/${screenshotId}`, {
+    const response = await this.requestRaw(`/screenshots/${screenshotId}`, {
       method: "GET",
-      headers: this.authHeaders(),
     });
     if (!response.ok) {
       throw new ApiError(response.status, "Impossible de charger la capture d'écran.");
@@ -148,9 +224,8 @@ export class MT5DashApiClient {
   }
 
   async deleteScreenshot(screenshotId: string): Promise<void> {
-    const response = await fetch(`${this.baseUrl}/screenshots/${screenshotId}`, {
+    const response = await this.requestRaw(`/screenshots/${screenshotId}`, {
       method: "DELETE",
-      headers: this.authHeaders(),
     });
     if (!response.ok) {
       throw new ApiError(response.status, "Impossible de supprimer la capture d'écran.");

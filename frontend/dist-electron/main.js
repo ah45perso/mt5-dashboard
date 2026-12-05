@@ -33,8 +33,14 @@ const HOST = "127.0.0.1";
 const DEV_SERVER_URL = process.env.VITE_DEV_SERVER_URL ?? "http://127.0.0.1:5173";
 const HEALTH_TIMEOUT_MS = 15_000;
 const HEALTH_POLL_MS = 200;
+const MAX_WATCHDOG_RESTARTS_PER_MIN = 5;
 let backendProcess = null;
 let backendConfig = null;
+let activePort = null;
+let activeToken = null;
+let isQuitting = false;
+let restartTimestamps = [];
+let watchdogTimer = null;
 let mainWindow = null;
 let lastBackendErrors = [];
 function buildSanitizedBackendEnv(extra) {
@@ -160,27 +166,60 @@ async function waitForBackendHealth(port, token) {
     }
     throw new Error("Délai dépassé en attendant GET /health du backend local.");
 }
-async function startBackend() {
-    const port = await findFreePort();
-    const token = node_crypto_1.default.randomBytes(32).toString("hex");
+function spawnBackendProcess(port, token) {
     const spec = resolveBackendLaunchSpec(port, token);
     lastBackendErrors = [];
-    backendProcess = (0, node_child_process_1.spawn)(spec.command, spec.args, {
+    const child = (0, node_child_process_1.spawn)(spec.command, spec.args, {
         cwd: spec.cwd,
         windowsHide: true,
         stdio: ["ignore", "pipe", "pipe"],
         env: spec.env,
     });
-    backendProcess.stderr?.on("data", (chunk) => {
+    backendProcess = child;
+    child.stderr?.on("data", (chunk) => {
         const line = chunk.toString("utf-8").trim();
         if (line) {
             lastBackendErrors = [...lastBackendErrors.slice(-15), line];
             console.error(`[MT5Dash backend] ${line}`);
         }
     });
-    backendProcess.on("exit", () => {
-        backendProcess = null;
+    child.on("exit", (code) => {
+        if (backendProcess === child) {
+            backendProcess = null;
+        }
+        if (isQuitting || activePort === null || activeToken === null) {
+            return;
+        }
+        const now = Date.now();
+        restartTimestamps = restartTimestamps.filter((t) => now - t < 60_000);
+        if (restartTimestamps.length >= MAX_WATCHDOG_RESTARTS_PER_MIN) {
+            console.error(`[MT5Dash watchdog] Trop de redémarrages (${restartTimestamps.length}/min), arrêt du watchdog.`);
+            return;
+        }
+        restartTimestamps.push(now);
+        const delayMs = Math.min(4000, 500 * 2 ** (restartTimestamps.length - 1));
+        console.warn(`[MT5Dash watchdog] Backend arrêté inopinément (code ${code ?? "?"}), redémarrage dans ${delayMs} ms...`);
+        const portToReuse = activePort;
+        const tokenToReuse = activeToken;
+        watchdogTimer = setTimeout(() => {
+            watchdogTimer = null;
+            if (!isQuitting && backendProcess === null) {
+                try {
+                    spawnBackendProcess(portToReuse, tokenToReuse);
+                }
+                catch (err) {
+                    console.error("[MT5Dash watchdog] Échec du redémarrage:", err);
+                }
+            }
+        }, delayMs);
     });
+}
+async function startBackend() {
+    const port = await findFreePort();
+    const token = node_crypto_1.default.randomBytes(32).toString("hex");
+    activePort = port;
+    activeToken = token;
+    spawnBackendProcess(port, token);
     await waitForBackendHealth(port, token);
     return {
         baseUrl: `http://${HOST}:${port}`,
@@ -188,6 +227,10 @@ async function startBackend() {
     };
 }
 function stopBackend() {
+    if (watchdogTimer !== null) {
+        clearTimeout(watchdogTimer);
+        watchdogTimer = null;
+    }
     if (!backendProcess) {
         return;
     }
@@ -207,6 +250,31 @@ function stopBackend() {
     else {
         proc.kill("SIGTERM");
     }
+}
+function isAllowedRequestUrl(targetUrl) {
+    try {
+        const parsed = new URL(targetUrl);
+        if (parsed.protocol === "file:" ||
+            parsed.protocol === "data:" ||
+            parsed.protocol === "blob:" ||
+            parsed.protocol === "devtools:") {
+            return true;
+        }
+        return ((parsed.protocol === "http:" || parsed.protocol === "ws:") &&
+            parsed.hostname === HOST);
+    }
+    catch {
+        return false;
+    }
+}
+function configureSessionSecurity() {
+    const defaultSession = electron_1.session.defaultSession;
+    defaultSession.setPermissionRequestHandler((_webContents, _permission, callback) => {
+        callback(false);
+    });
+    defaultSession.webRequest.onBeforeRequest((details, callback) => {
+        callback({ cancel: !isAllowedRequestUrl(details.url) });
+    });
 }
 function isAllowedNavigationUrl(targetUrl) {
     try {
@@ -324,28 +392,48 @@ electron_1.ipcMain.handle("mt5dash:select-wallpaper", async () => {
         filename: node_path_1.default.basename(sourcePath),
     };
 });
-electron_1.app.whenReady().then(async () => {
-    try {
-        backendConfig = await startBackend();
-        mainWindow = createMainWindow();
-    }
-    catch (error) {
-        const message = error instanceof Error
-            ? error.message
-            : "Erreur inconnue au démarrage du backend local.";
-        console.error("Erreur au démarrage de MT5Dash:", message);
-        electron_1.dialog.showErrorBox("MT5Dash — Erreur de démarrage", message);
-        stopBackend();
-        electron_1.app.quit();
-    }
-});
+const singleInstanceLock = electron_1.app.requestSingleInstanceLock();
+if (!singleInstanceLock) {
+    isQuitting = true;
+    electron_1.app.quit();
+}
+else {
+    electron_1.app.on("second-instance", () => {
+        if (mainWindow) {
+            if (mainWindow.isMinimized()) {
+                mainWindow.restore();
+            }
+            mainWindow.focus();
+        }
+    });
+    electron_1.app.whenReady().then(async () => {
+        try {
+            configureSessionSecurity();
+            backendConfig = await startBackend();
+            mainWindow = createMainWindow();
+        }
+        catch (error) {
+            const message = error instanceof Error
+                ? error.message
+                : "Erreur inconnue au démarrage du backend local.";
+            console.error("Erreur au démarrage de MT5Dash:", message);
+            electron_1.dialog.showErrorBox("MT5Dash — Erreur de démarrage", message);
+            isQuitting = true;
+            stopBackend();
+            electron_1.app.quit();
+        }
+    });
+}
 electron_1.app.on("before-quit", () => {
+    isQuitting = true;
     stopBackend();
 });
 electron_1.app.on("window-all-closed", () => {
+    isQuitting = true;
     stopBackend();
     electron_1.app.quit();
 });
 process.on("exit", () => {
+    isQuitting = true;
     stopBackend();
 });

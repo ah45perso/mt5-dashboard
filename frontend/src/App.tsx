@@ -1,4 +1,11 @@
-import { useCallback, useEffect, useMemo, useState, type CSSProperties } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+} from "react";
 import { Responsive, WidthProvider, type Layouts } from "react-grid-layout";
 import {
   AlertTriangle,
@@ -45,6 +52,8 @@ export function App() {
   const [bootError, setBootError] = useState<string | null>(null);
 
   const [mt5Connected, setMt5Connected] = useState(false);
+  const [mt5StatusDetail, setMt5StatusDetail] = useState<string | null>(null);
+  const [reconnecting, setReconnecting] = useState(false);
   const [account, setAccount] = useState<AccountInfo | null>(null);
   const [positions, setPositions] = useState<Position[]>([]);
   const [trades, setTrades] = useState<TradeRecord[]>([]);
@@ -53,6 +62,11 @@ export function App() {
   const [filters, setFilters] = useState<TradeFilters>(INITIAL_FILTERS);
   const [syncing, setSyncing] = useState(false);
   const [syncMessage, setSyncMessage] = useState<string | null>(null);
+
+  const pollInFlightRef = useRef(false);
+  const wasConnectedRef = useRef(false);
+  const filtersRef = useRef<TradeFilters>(filters);
+  filtersRef.current = filters;
 
   const [editMode, setEditMode] = useState(false);
   const [studioOpen, setStudioOpen] = useState(false);
@@ -107,6 +121,7 @@ export function App() {
   }, [api, filters, refreshTradesAndStats]);
 
   // Rafraîchissement en direct du compte et des positions toutes les 3 secondes
+  // + synchronisation automatique dès qu'une reconnexion MT5 est détectée
   useEffect(() => {
     if (!api) {
       return;
@@ -114,24 +129,51 @@ export function App() {
 
     let cancelled = false;
     const pollLive = async () => {
+      if (pollInFlightRef.current) {
+        return;
+      }
+      pollInFlightRef.current = true;
       try {
         const [acc, pos] = await Promise.all([
           api.getAccount(),
           api.getPositions(),
         ]);
         if (!cancelled) {
+          const justConnected = !wasConnectedRef.current;
+          wasConnectedRef.current = true;
           setAccount(acc);
           setPositions(pos);
           setMt5Connected(true);
+          setMt5StatusDetail(`Connecté à ${acc.server} (${acc.name})`);
+
+          if (justConnected) {
+            try {
+              const res = await api.syncTrades();
+              if (!cancelled) {
+                await refreshTradesAndStats(api, filtersRef.current);
+                setSyncMessage(
+                  `MT5 connecté — synchronisation auto : ${res.trades_synced} trade(s).`
+                );
+              }
+            } catch {
+              // Ignore transient auto-sync errors
+            }
+          }
         }
       } catch (err: unknown) {
         if (!cancelled) {
-          if (err instanceof ApiError && err.status === 503) {
-            setMt5Connected(false);
-            setAccount(null);
-            setPositions([]);
+          wasConnectedRef.current = false;
+          setMt5Connected(false);
+          setAccount(null);
+          setPositions([]);
+          if (err instanceof ApiError) {
+            setMt5StatusDetail(err.message);
+          } else {
+            setMt5StatusDetail("Connexion au backend local en cours de rétablissement...");
           }
         }
+      } finally {
+        pollInFlightRef.current = false;
       }
     };
 
@@ -144,7 +186,46 @@ export function App() {
       cancelled = true;
       window.clearInterval(timer);
     };
-  }, [api]);
+  }, [api, refreshTradesAndStats]);
+
+  const handleReconnectMt5 = async () => {
+    if (!api || reconnecting) {
+      return;
+    }
+    setReconnecting(true);
+    setSyncMessage(null);
+    try {
+      const status = await api.reconnectMt5();
+      if (status.connected) {
+        const [acc, pos, syncRes] = await Promise.all([
+          api.getAccount(),
+          api.getPositions(),
+          api.syncTrades(),
+        ]);
+        wasConnectedRef.current = true;
+        setAccount(acc);
+        setPositions(pos);
+        setMt5Connected(true);
+        setMt5StatusDetail(`Connecté à ${acc.server} (${acc.name})`);
+        await refreshTradesAndStats(api, filters);
+        setSyncMessage(
+          `Reconnexion MT5 réussie : ${syncRes.trades_synced} trade(s) synchronisé(s).`
+        );
+      } else {
+        setMt5Connected(false);
+        setMt5StatusDetail(status.last_error ?? "Terminal MT5 introuvable ou déconnecté.");
+        setSyncMessage(
+          status.last_error ?? "Impossible de joindre MetaTrader 5. Vérifiez que le terminal est ouvert."
+        );
+      }
+    } catch (err: unknown) {
+      setSyncMessage(
+        err instanceof Error ? err.message : "Échec de la reconnexion MT5."
+      );
+    } finally {
+      setReconnecting(false);
+    }
+  };
 
   const handleSync = async () => {
     if (!api) {
@@ -280,6 +361,9 @@ export function App() {
           <>
             <TopBar
               mt5Connected={mt5Connected}
+              mt5StatusDetail={mt5StatusDetail}
+              reconnecting={reconnecting}
+              onReconnectMt5={() => void handleReconnectMt5()}
               account={account}
               availableSymbols={availableSymbols}
               filters={filters}

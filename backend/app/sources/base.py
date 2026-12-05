@@ -12,6 +12,21 @@ class DataSourceUnavailableError(RuntimeError):
     """Levée lorsque la source de données (terminal MT5) est fermée ou déconnectée."""
 
 
+class ConnectionStatus(BaseModel):
+    """État détaillé de la connexion lecture seule au terminal MT5."""
+
+    model_config = ConfigDict(frozen=True)
+
+    connected: bool
+    terminal_running: bool = False
+    company: str = ""
+    terminal_name: str = ""
+    terminal_path: str = ""
+    last_error: str | None = None
+    last_connected_at: datetime | None = None
+    reconnect_attempts: int = 0
+
+
 class AccountInfo(BaseModel):
     """Informations en lecture seule du compte de trading."""
 
@@ -96,3 +111,15 @@ class DataSource(ABC):
         """Retourne (initial_sl, take_profit) par position_id depuis l'historique si disponible."""
         _ = (from_dt, to_dt)
         return {}
+
+    def get_connection_status(self) -> ConnectionStatus:
+        """Retourne l'état courant de la connexion au terminal de trading."""
+        try:
+            self.get_account()
+            return ConnectionStatus(connected=True, terminal_running=True)
+        except DataSourceUnavailableError as exc:
+            return ConnectionStatus(connected=False, last_error=str(exc))
+
+    def reconnect(self) -> ConnectionStatus:
+        """Force une nouvelle tentative de connexion propre au terminal."""
+        return self.get_connection_status()

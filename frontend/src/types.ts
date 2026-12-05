@@ -21,6 +21,17 @@ declare global {
   }
 }
 
+export interface ConnectionStatus {
+  connected: boolean;
+  terminal_running: boolean;
+  company: string;
+  terminal_name: string;
+  terminal_path: string;
+  last_error: string | null;
+  last_connected_at: string | null;
+  reconnect_attempts: number;
+}
+
 export interface AccountInfo {
   login: number;
   name: string;

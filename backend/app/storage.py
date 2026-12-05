@@ -27,6 +27,18 @@ EXTENSION_TO_MEDIA_TYPE: dict[str, str] = {
 
 MAX_SCREENSHOT_BYTES = 15 * 1024 * 1024  # 15 Mo
 
+
+def validate_image_magic_bytes(content: bytes, extension: str) -> bool:
+    """Vérifie la signature binaire réelle (magic bytes) d'une image PNG, JPG ou WEBP."""
+    ext = extension.lower().lstrip(".")
+    if ext == "png":
+        return content.startswith(b"\x89PNG\r\n\x1a\n")
+    if ext in {"jpg", "jpeg"}:
+        return content.startswith(b"\xff\xd8\xff")
+    if ext == "webp":
+        return len(content) >= 12 and content[:4] == b"RIFF" and content[8:12] == b"WEBP"
+    return False
+
 _TRADES_RISK_MIGRATIONS: tuple[tuple[str, str], ...] = (
     ("initial_sl", "REAL"),
     ("take_profit", "REAL"),
@@ -253,9 +265,12 @@ class Storage:
                 )
 
     def _connect(self) -> sqlite3.Connection:
-        conn = sqlite3.connect(self.db_path)
+        conn = sqlite3.connect(self.db_path, timeout=10.0)
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA foreign_keys = ON;")
+        conn.execute("PRAGMA busy_timeout = 10000;")
+        conn.execute("PRAGMA journal_mode = WAL;")
+        conn.execute("PRAGMA synchronous = NORMAL;")
         return conn
 
     @staticmethod
@@ -517,9 +532,16 @@ class Storage:
         screenshot_id = str(uuid.uuid4())
         filename = f"{screenshot_id}.{ext}"
         file_path = self.shots_dir / filename
+        tmp_path = self.shots_dir / f".{screenshot_id}.tmp"
         created_at = datetime.now(tz=UTC)
 
-        file_path.write_bytes(content)
+        try:
+            tmp_path.write_bytes(content)
+            os.replace(tmp_path, file_path)
+        except Exception:
+            tmp_path.unlink(missing_ok=True)
+            raise
+
         try:
             with self._connect() as conn:
                 conn.execute(

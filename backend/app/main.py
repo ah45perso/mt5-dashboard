@@ -22,6 +22,7 @@ from pydantic import BaseModel, Field
 
 from app.sources.base import (
     AccountInfo,
+    ConnectionStatus,
     DataSource,
     DataSourceUnavailableError,
     Deal,
@@ -37,6 +38,7 @@ from app.storage import (
     Storage,
     TradeDetail,
     TradeRecord,
+    validate_image_magic_bytes,
 )
 from app.sync import SyncResult, sync_trades
 
@@ -89,6 +91,14 @@ def _resolve_upload_extension(upload: UploadFile) -> str | None:
     return None
 
 
+def _is_allowed_host(host_header: str | None) -> bool:
+    """Protège le serveur local contre les attaques par DNS rebinding."""
+    if not host_header:
+        return True
+    hostname = host_header.split(":")[0].strip().lower()
+    return hostname in {"127.0.0.1", "testserver"}
+
+
 def create_app(
     token: str | None = None,
     data_source: DataSource | None = None,
@@ -98,18 +108,20 @@ def create_app(
     expected_token = token if token is not None else os.environ.get("MT5DASH_TOKEN", "")
     source: DataSource = data_source if data_source is not None else MT5Source()
     store: Storage = storage if storage is not None else Storage()
+    sync_lock = threading.Lock()
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
         store.initialize()
 
         def _initial_sync() -> None:
-            try:
-                sync_trades(source, store)
-            except DataSourceUnavailableError:
-                logger.info(
-                    "Synchronisation initiale ignorée : terminal MT5 non connecté."
-                )
+            with sync_lock:
+                try:
+                    sync_trades(source, store)
+                except DataSourceUnavailableError:
+                    logger.info(
+                        "Synchronisation initiale ignorée : terminal MT5 non connecté."
+                    )
 
         if isinstance(source, MT5Source):
             threading.Thread(
@@ -138,6 +150,12 @@ def create_app(
         request: Request,
         call_next: Callable[[Request], Awaitable[Response]],
     ) -> Response:
+        if not _is_allowed_host(request.headers.get("Host")):
+            return JSONResponse(
+                status_code=status.HTTP_403_FORBIDDEN,
+                content={"detail": "En-tête Host non autorisé (accès local 127.0.0.1 uniquement)."},
+            )
+
         auth_header = request.headers.get("Authorization")
         if (
             not expected_token
@@ -158,7 +176,12 @@ def create_app(
                 headers={"WWW-Authenticate": "Bearer"},
             )
 
-        return await call_next(request)
+        response = await call_next(request)
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["X-Frame-Options"] = "DENY"
+        response.headers["Cache-Control"] = "no-store"
+        response.headers["Referrer-Policy"] = "no-referrer"
+        return response
 
     application.add_middleware(
         CORSMiddleware,
@@ -182,6 +205,16 @@ def create_app(
     def health() -> HealthResponse:
         """Vérifie que le backend local est en ligne."""
         return HealthResponse(status="ok")
+
+    @application.get("/mt5/status", response_model=ConnectionStatus)
+    def get_mt5_status() -> ConnectionStatus:
+        """Retourne l'état détaillé de la connexion lecture seule à MT5."""
+        return source.get_connection_status()
+
+    @application.post("/mt5/reconnect", response_model=ConnectionStatus)
+    def post_mt5_reconnect() -> ConnectionStatus:
+        """Force une réinitialisation et reconnexion immédiate au terminal MT5."""
+        return source.reconnect()
 
     @application.get("/account", response_model=AccountInfo)
     def get_account() -> AccountInfo:
@@ -215,7 +248,8 @@ def create_app(
     ) -> SyncResult:
         """Synchronise les deals MT5 vers SQLite en conservant notes, tags et captures."""
         _validate_date_range(from_dt, to_dt)
-        return sync_trades(source, store, from_dt=from_dt, to_dt=to_dt)
+        with sync_lock:
+            return sync_trades(source, store, from_dt=from_dt, to_dt=to_dt)
 
     @application.get("/trades", response_model=list[TradeRecord])
     def list_trades(
@@ -315,6 +349,11 @@ def create_app(
             raise HTTPException(
                 status_code=status.HTTP_413_CONTENT_TOO_LARGE,
                 detail="La taille maximale d'une capture d'écran est de 15 Mo.",
+            )
+        if not validate_image_magic_bytes(content, ext):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Le contenu binaire du fichier ne correspond pas à une image PNG, JPG ou WEBP valide.",
             )
 
         return store.save_screenshot(

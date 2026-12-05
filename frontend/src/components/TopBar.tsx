@@ -1,6 +1,7 @@
 import {
   Calendar,
   Lock,
+  PlugZap,
   RefreshCw,
   RotateCcw,
   Sparkles,
@@ -13,6 +14,9 @@ const PRESET_SYMBOLS = ["XAUUSD.p", "NAS100.fs", "BTCUSD"];
 
 interface TopBarProps {
   mt5Connected: boolean;
+  mt5StatusDetail: string | null;
+  reconnecting: boolean;
+  onReconnectMt5: () => void;
   account: AccountInfo | null;
   availableSymbols: string[];
   filters: TradeFilters;
@@ -28,6 +32,9 @@ interface TopBarProps {
 
 export function TopBar({
   mt5Connected,
+  mt5StatusDetail,
+  reconnecting,
+  onReconnectMt5,
   account,
   availableSymbols,
   filters,
@@ -64,7 +71,10 @@ export function TopBar({
                 <div className="text-sm font-bold tracking-tight text-terminal-text">
                   MT5Dash
                 </div>
-                <div className="flex items-center gap-1.5 text-[11px]">
+                <div
+                  className="flex items-center gap-1.5 text-[11px]"
+                  title={mt5StatusDetail ?? undefined}
+                >
                   <span className="relative flex h-2 w-2">
                     {mt5Connected && (
                       <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-profit opacity-75" />
@@ -78,6 +88,20 @@ export function TopBar({
                   <span className={mt5Connected ? "text-profit" : "text-loss"}>
                     {mt5Connected ? "MT5 connecté" : "MT5 déconnecté"}
                   </span>
+                  {!mt5Connected && (
+                    <button
+                      type="button"
+                      onClick={onReconnectMt5}
+                      disabled={reconnecting}
+                      className="ml-1 inline-flex items-center gap-1 rounded-md border border-white/15 bg-white/[0.06] px-1.5 py-0.5 text-[10px] font-medium text-terminal-text transition hover:border-accent/60 hover:text-accent disabled:opacity-50"
+                      title="Forcer une reconnexion au terminal MetaTrader 5"
+                    >
+                      <PlugZap
+                        className={`h-2.5 w-2.5 ${reconnecting ? "animate-pulse" : ""}`}
+                      />
+                      {reconnecting ? "..." : "Reconnecter"}
+                    </button>
+                  )}
                 </div>
               </div>
             </div>
