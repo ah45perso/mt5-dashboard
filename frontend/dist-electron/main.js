@@ -6,6 +6,7 @@ Object.defineProperty(exports, "__esModule", { value: true });
 const electron_1 = require("electron");
 const node_child_process_1 = require("node:child_process");
 const node_crypto_1 = __importDefault(require("node:crypto"));
+const node_fs_1 = __importDefault(require("node:fs"));
 const promises_1 = __importDefault(require("node:fs/promises"));
 const node_http_1 = __importDefault(require("node:http"));
 const node_net_1 = __importDefault(require("node:net"));
@@ -16,6 +17,18 @@ const WALLPAPER_EXTENSIONS = {
     ".jpeg": "image/jpeg",
     ".webp": "image/webp",
 };
+const HOSTILE_PYTHON_ENV_KEYS = [
+    "PYTHONHOME",
+    "PYTHONPATH",
+    "PYTHONSTARTUP",
+    "PYTHONUSERBASE",
+    "PYTHONEXECUTABLE",
+    "VIRTUAL_ENV",
+    "CONDA_PREFIX",
+    "CONDA_DEFAULT_ENV",
+    "CONDA_PYTHON_EXE",
+    "PIP_REQUIRE_VIRTUALENV",
+];
 const HOST = "127.0.0.1";
 const DEV_SERVER_URL = process.env.VITE_DEV_SERVER_URL ?? "http://127.0.0.1:5173";
 const HEALTH_TIMEOUT_MS = 15_000;
@@ -23,6 +36,70 @@ const HEALTH_POLL_MS = 200;
 let backendProcess = null;
 let backendConfig = null;
 let mainWindow = null;
+let lastBackendErrors = [];
+function buildSanitizedBackendEnv(extra) {
+    const env = { ...process.env };
+    for (const key of HOSTILE_PYTHON_ENV_KEYS) {
+        delete env[key];
+    }
+    env.PYTHONNOUSERSITE = "1";
+    env.PYTHONUTF8 = "1";
+    env.PYTHONDONTWRITEBYTECODE = "1";
+    if (extra) {
+        Object.assign(env, extra);
+    }
+    return env;
+}
+function resolveBackendLaunchSpec(port, token) {
+    const cliArgs = ["--port", String(port), "--token", token];
+    if (electron_1.app.isPackaged) {
+        const backendDir = node_path_1.default.join(process.resourcesPath, "backend");
+        const backendExe = node_path_1.default.join(backendDir, "mt5dash-backend.exe");
+        if (!node_fs_1.default.existsSync(backendExe)) {
+            throw new Error(`Le backend autonome est introuvable (${backendExe}). Réinstallez MT5Dash.`);
+        }
+        return {
+            command: backendExe,
+            args: cliArgs,
+            cwd: backendDir,
+            env: buildSanitizedBackendEnv(),
+        };
+    }
+    // Mode développement : dist-electron/main.js -> frontend/ -> racine du projet
+    const repoRoot = node_path_1.default.resolve(__dirname, "..", "..");
+    const bundledDir = node_path_1.default.join(repoRoot, "backend", "dist", "mt5dash-backend");
+    const bundledExe = node_path_1.default.join(bundledDir, "mt5dash-backend.exe");
+    const pythonExe = node_path_1.default.join(repoRoot, ".venv", "Scripts", "python.exe");
+    const backendRoot = node_path_1.default.join(repoRoot, "backend");
+    const backendEntry = node_path_1.default.join(backendRoot, "app", "main.py");
+    const preferBundled = process.env.MT5DASH_USE_BUNDLED_BACKEND === "1";
+    if (preferBundled && node_fs_1.default.existsSync(bundledExe)) {
+        return {
+            command: bundledExe,
+            args: cliArgs,
+            cwd: bundledDir,
+            env: buildSanitizedBackendEnv(),
+        };
+    }
+    if (node_fs_1.default.existsSync(pythonExe) && node_fs_1.default.existsSync(backendEntry)) {
+        return {
+            command: pythonExe,
+            args: [backendEntry, ...cliArgs],
+            cwd: backendRoot,
+            env: buildSanitizedBackendEnv({ PYTHONPATH: backendRoot }),
+        };
+    }
+    // Fallback autonome même en dev si .venv n'est pas installé sur la machine
+    if (node_fs_1.default.existsSync(bundledExe)) {
+        return {
+            command: bundledExe,
+            args: cliArgs,
+            cwd: bundledDir,
+            env: buildSanitizedBackendEnv(),
+        };
+    }
+    throw new Error("Aucun runtime backend trouvé (.venv/Scripts/python.exe ou backend/dist/mt5dash-backend/mt5dash-backend.exe).");
+}
 function findFreePort() {
     return new Promise((resolve, reject) => {
         const server = node_net_1.default.createServer();
@@ -73,7 +150,8 @@ async function waitForBackendHealth(port, token) {
     const deadline = Date.now() + HEALTH_TIMEOUT_MS;
     while (Date.now() < deadline) {
         if (backendProcess && backendProcess.exitCode !== null) {
-            throw new Error(`Le backend Python s'est arrêté prématurément (code ${backendProcess.exitCode}).`);
+            const details = lastBackendErrors.length > 0 ? `\n\n${lastBackendErrors.join("\n")}` : "";
+            throw new Error(`Le backend local s'est arrêté prématurément (code ${backendProcess.exitCode}).${details}`);
         }
         if (await checkHealthOnce(port, token)) {
             return;
@@ -85,34 +163,18 @@ async function waitForBackendHealth(port, token) {
 async function startBackend() {
     const port = await findFreePort();
     const token = node_crypto_1.default.randomBytes(32).toString("hex");
-    if (electron_1.app.isPackaged) {
-        const backendDir = node_path_1.default.join(process.resourcesPath, "backend");
-        const backendExe = node_path_1.default.join(backendDir, "mt5dash-backend.exe");
-        backendProcess = (0, node_child_process_1.spawn)(backendExe, ["--port", String(port), "--token", token], {
-            cwd: backendDir,
-            windowsHide: true,
-            stdio: ["ignore", "pipe", "pipe"],
-        });
-    }
-    else {
-        // dist-electron/main.js -> frontend/ -> racine du projet
-        const repoRoot = node_path_1.default.resolve(__dirname, "..", "..");
-        const pythonExe = node_path_1.default.join(repoRoot, ".venv", "Scripts", "python.exe");
-        const backendEntry = node_path_1.default.join(repoRoot, "backend", "app", "main.py");
-        const backendRoot = node_path_1.default.join(repoRoot, "backend");
-        backendProcess = (0, node_child_process_1.spawn)(pythonExe, [backendEntry, "--port", String(port), "--token", token], {
-            cwd: backendRoot,
-            windowsHide: true,
-            stdio: ["ignore", "pipe", "pipe"],
-            env: {
-                ...process.env,
-                PYTHONPATH: backendRoot,
-            },
-        });
-    }
+    const spec = resolveBackendLaunchSpec(port, token);
+    lastBackendErrors = [];
+    backendProcess = (0, node_child_process_1.spawn)(spec.command, spec.args, {
+        cwd: spec.cwd,
+        windowsHide: true,
+        stdio: ["ignore", "pipe", "pipe"],
+        env: spec.env,
+    });
     backendProcess.stderr?.on("data", (chunk) => {
         const line = chunk.toString("utf-8").trim();
         if (line) {
+            lastBackendErrors = [...lastBackendErrors.slice(-15), line];
             console.error(`[MT5Dash backend] ${line}`);
         }
     });
@@ -164,7 +226,7 @@ function createMainWindow() {
         height: 920,
         minWidth: 1024,
         minHeight: 680,
-        backgroundColor: "#0b0f17",
+        backgroundColor: "#060911",
         title: "MT5Dash — Statistiques & Journal de Trading",
         webPreferences: {
             preload: node_path_1.default.join(__dirname, "preload.js"),
@@ -268,7 +330,11 @@ electron_1.app.whenReady().then(async () => {
         mainWindow = createMainWindow();
     }
     catch (error) {
-        console.error("Erreur au démarrage de MT5Dash:", error);
+        const message = error instanceof Error
+            ? error.message
+            : "Erreur inconnue au démarrage du backend local.";
+        console.error("Erreur au démarrage de MT5Dash:", message);
+        electron_1.dialog.showErrorBox("MT5Dash — Erreur de démarrage", message);
         stopBackend();
         electron_1.app.quit();
     }

@@ -1,6 +1,7 @@
 # -*- mode: python ; coding: utf-8 -*-
-"""Spécification PyInstaller pour le backend local MT5Dash (--onedir --noconsole)."""
+"""Spécification PyInstaller autonome pour le backend local MT5Dash (--onedir --noconsole)."""
 
+import os
 from PyInstaller.utils.hooks import collect_data_files, collect_dynamic_libs, collect_submodules
 
 hiddenimports = [
@@ -41,6 +42,34 @@ hiddenimports += collect_submodules("python_multipart")
 datas = collect_data_files("MetaTrader5")
 binaries = collect_dynamic_libs("MetaTrader5") + collect_dynamic_libs("numpy")
 
+# Inclut les runtimes VC++ critiques pour fonctionner sur un Windows vierge
+_system32 = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32")
+for _dll in ("msvcp140.dll", "vcruntime140.dll", "vcruntime140_1.dll"):
+    _dll_path = os.path.join(_system32, _dll)
+    if os.path.isfile(_dll_path):
+        binaries.append((_dll_path, "."))
+
+excludes = [
+    "pytest",
+    "mypy",
+    "ruff",
+    "httpx",
+    "tkinter",
+    "_tkinter",
+    "unittest",
+    "pydoc",
+    "doctest",
+    "setuptools",
+    "wheel",
+    "pip",
+    "pkg_resources",
+    "distutils",
+    "numpy.tests",
+    "numpy.testing",
+    "numpy.f2py",
+    "numpy.distutils",
+]
+
 a = Analysis(
     ["app/main.py"],
     pathex=["."],
@@ -49,8 +78,8 @@ a = Analysis(
     hiddenimports=hiddenimports,
     hookspath=[],
     hooksconfig={},
-    runtime_hooks=[],
-    excludes=[],
+    runtime_hooks=["pyi_rth_mt5dash_isolated.py"],
+    excludes=excludes,
     noarchive=False,
     optimize=0,
 )
