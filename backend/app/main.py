@@ -137,7 +137,7 @@ def create_app(
 
     application = FastAPI(
         title="MT5Dash Local Backend",
-        version="0.2.0",
+        version="0.3.0",
         telemetry={"tracing": False, "metrics": False, "logs": False},
         docs_url=None,
         redoc_url=None,
